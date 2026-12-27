@@ -4030,7 +4030,11 @@ kgspRecvPoll_IMPL
                     _kgspCheckSlowRpc(pGpu, pRpc);
                 }
                 rpcStatus = NV_OK;
-                pRpc->timeoutCount = 0;
+                // A condition callback can complete without any GSP reply.
+                if (pConditionFunc == NULL)
+                {
+                    pRpc->timeoutCount = 0;
+                }
                 goto done;
             case NV_OK:
                 // Check timeout and continue outer loop.
