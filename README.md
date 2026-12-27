@@ -1,3 +1,34 @@
+# NVIDIA Open GPU Kernel Modules · 620.85.02-7
+
+**Experimental community fork** of [NVIDIA's 620.85.02 release](https://github.com/NVIDIA/open-gpu-kernel-modules/tree/620.85.02).
+This branch integrates changes from 11 upstream pull requests and adds
+error handling for GPU memory unmaps, channel cleanup and firmware replies.
+
+[Patch guide](PATCHES.md) · [Run the tests](TESTING.md) · [Changelog](CHANGELOG.md)
+
+| Reference | Contents |
+| --- | --- |
+| `main` | Unmodified NVIDIA source baseline |
+| `patched-620.85.02` | Integrated changes and regression tests |
+| `experimental` | Development branch for follow-up work |
+| `620.85.02-7` | Signed tag for the first published integration |
+
+**Before deploying:** the rollback logic covers specific failures before
+the MMU walk. A later TLB invalidation failure can leave software records
+out of sync with GPU page tables. The host tests simulate this outcome.
+Keep a working driver available for recovery. No performance gain or fix
+for a specific GPU fault has been established.
+
+The `-7` suffix identifies this fork's revision. Use the **620.85.02**
+user-space driver and GSP firmware. The changes are already in the source;
+applying the linked PRs again would duplicate them.
+
+Report fork-specific regressions in this repository. For potential security
+issues, follow [NVIDIA's private reporting instructions](SECURITY.md).
+The original NVIDIA README follows, including upstream support channels.
+
+---
+
 # NVIDIA Linux Open GPU Kernel Module Source
 
 This is the source release of the NVIDIA Linux open GPU kernel modules,

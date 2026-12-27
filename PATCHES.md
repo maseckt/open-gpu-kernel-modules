@@ -1,0 +1,68 @@
+# Patch guide
+
+[Overview](README.md) · [Test coverage](TESTING.md) · [Release history](CHANGELOG.md)
+
+The signed `620.85.02-7` tag starts from NVIDIA commit `f6913565e860`.
+Each linked PR belongs to its original authors. The integration commits
+record the upstream head hashes so reviewers can identify the exact
+revisions even if a PR changes. Some follow-ups and tests were developed
+with AI assistance.
+
+## Upstream work and adaptations
+
+| NVIDIA PR | Author | What changes here |
+| --- | --- | --- |
+| [#1354](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1354) | jonit-dev | Release untracked virtual address space when an unmap reaches another mapping owner's entry. |
+| [#1398](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1398) | SammyTourani | Free the GSP channel group if construction fails after firmware allocated it. |
+| [#1403](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1403) | SammyTourani | Keep a kernel client's user BAR1 mapping in a single range. |
+| [#1498](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1498) | xa9igor | Restore the GPU-lock RMAPI interface during graphics channel cleanup. Follow-up `2d34bc1c` checks lock acquisition separately so an earlier error survives. |
+| [#1525](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1525) | Lanxiao12345 | Allow a vmalloc fallback for DRM atomic state when contiguous allocation fails. |
+| [#1542](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1542) | brunofgmag | Keep an existing device table entry on DMA insertion failure. `73ad5972` also frees the unlinked node if the first insertion fails. |
+| [#1592](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1592) | nikita-voronoy | Account for layout constraints when automatically enabling static BAR1 with a power-of-two resizable BAR. |
+| [#1653](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1653) | xander1421 | **Partial** (`82ce3ea0`): check reserved VA, nonempty intervals, containment and overflow for explicit local partial unmaps. Retain #1705's handling of sub-page requests. |
+| [#1705](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1705) | yzhelezko | Round eligible partial unmaps outward to mapping pages, staying within the mapping. |
+| [#1706](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1706) | yzhelezko | Normalize eligible shifted full unmaps. The integration shares two helpers with #1705. |
+| [#1723](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1723) | HypoxanthineOvO | Reset the GSP timeout count after a successful reply. `ebf39422` preserves it when a condition callback completes the wait. |
+
+## What happens when an unmap fails?
+
+The resource server (ResServ), the DMA mapping tree and the GPU virtual
+address space (GVAS) each track the mapping. Removing the middle of a
+mapping leaves two ranges. If allocating either record fails after the
+original has been deleted, restoring only the ResServ entry leaves the
+layers disagreeing about which addresses are mapped.
+
+1. **Agree on the interval** (`7bacb2ce`). ResServ aligns the range before
+   splitting. If RM would change it again, it rejects the operation. An
+   explicit unmap can signal that it retained the original record, including
+   when the caller supplied a size of zero. Shift normalization is limited
+   to eligible system-memory mappings with 4 KiB descriptor and mapping
+   pages, a 64 KiB big page and a shift in `[4 KiB, 64 KiB)`.
+2. **Stage the remaining ranges** (`d5d45208`). For ordinary explicit local
+   NV50 unmaps, narrow the original node temporarily and register the
+   remainders before `dmaFreeMap`. On registration failure, remove staged
+   nodes and restore the old keys without allocating a replacement.
+3. **Report early failures** (`356f0e35`). The GM107 DMA path uses
+   `gvaspaceUnmapChecked`. Acquire the walk context before changing the
+   tree and propagate lookup, context and removal failures. Existing callers
+   can still use the void wrapper.
+
+## Review boundaries
+
+- The staging scheme assumes exclusive access while the node is narrowed.
+  Reentrant readers need separate review. Teardown, kernel and peer paths
+  have different lifetime rules.
+- A failed TLB invalidation after a successful walk can leave GVAS changed
+  while DMA and ResServ restore the original records. Restoring those
+  records cannot restore page tables. The MMU walk still uses assertions
+  for some internal errors.
+- Generated NVOC headers are part of the published source. Integrating
+  these changes into a tree that regenerates them requires corresponding
+  updates to its generator inputs.
+
+To inspect the integrated driver delta from a checkout with both refs:
+
+```sh
+git log --reverse --oneline f6913565e860..620.85.02-7
+git diff f6913565e860 620.85.02-7 -- src kernel-open
+```
