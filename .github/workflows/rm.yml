@@ -1,0 +1,51 @@
+name: RM checks
+
+on:
+  push:
+    branches: [patched-620.85.02, experimental]
+  pull_request:
+    branches: [patched-620.85.02, experimental]
+  workflow_dispatch:
+    inputs:
+      nvidia_tag:
+        description: Optional NVIDIA release tag for an additional patch replay
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      UBSAN_OPTIONS: halt_on_error=1
+      ASAN_OPTIONS: detect_leaks=1
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          python3 --version
+          gcc --version
+          clang --version
+      - name: Replay driver series and check RM syntax
+        run: python3 tests/rm/check-series.py
+      - name: GPU lock cleanup and range guards
+        run: python3 tests/rm/test-guards.py .
+      - name: DMA registration and split rollback
+        run: python3 tests/rm/test-split.py .
+      - name: GVAS pre-walk failures
+        run: python3 tests/rm/test-vas.py .
+      - name: Alignment, metadata and retention
+        run: python3 tests/rm/test-unmap.py .
+      - name: GSP reply and callback handling
+        run: python3 tests/rm/test-gsp.py src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c
+      - name: Replay against requested NVIDIA release
+        if: github.event_name == 'workflow_dispatch' && inputs.nvidia_tag != ''
+        env:
+          NVIDIA_TAG: ${{ inputs.nvidia_tag }}
+        run: python3 tests/rm/check-series.py "$NVIDIA_TAG"

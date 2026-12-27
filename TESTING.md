@@ -2,7 +2,7 @@
 
 Run these checks from the repository root on Linux. They need Python 3,
 `gcc` and `clang` on `PATH`, plus the AddressSanitizer and UndefinedBehaviorSanitizer
-runtimes. Both compilers must accept `-std=c23` for the GSP test. The tests
+runtimes. Both compilers must support C17. The tests
 compile and execute C fragments from the checkout, so use a trusted tree
 and an unprivileged account. No GPU or kernel headers are required.
 
@@ -35,6 +35,24 @@ The split test uses the driver's tree implementation with ASan and UBSan.
 The other tests use UBSan. GPU operations, firmware replies and locking are
 simulated. A passing run cannot establish hardware recovery, concurrency
 safety or performance.
+
+## GitHub Actions
+
+[RM checks](https://github.com/maseckt/open-gpu-kernel-modules/actions/workflows/rm.yml)
+runs on pushes and pull requests targeting `patched-620.85.02` or
+`experimental`. It replays the driver changes in a temporary Git index,
+checks the syntax of changed RM C files and runs the five scripts above.
+To repeat the first two checks locally, use a clone with full history:
+
+```sh
+python3 tests/rm/check-series.py
+```
+
+For a porting check, choose **Run workflow** and enter an NVIDIA tag
+such as `620.85.02`. The extra step tries the same driver changes against
+that tag without running code from it. A clean application only checks
+patch context. Syntax and regression tests always use the selected fork
+branch. The workflow never installs modules or publishes packages.
 
 ## Reporting a regression
 

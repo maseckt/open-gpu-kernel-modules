@@ -15,6 +15,7 @@ int main(void) {
     for (unsigned count=0; count<=5; count++)
     for (int callback=0; callback<=1; callback++)
     for (int result=0; result<=ERROR; result++) {
+        unsigned want;
         int bSlowGspRpc=0, rpcStatus=result;
         int expectedFunc=callback ? 0 : 7;
         void *pConditionFunc=callback ? &callback : NULL;
@@ -23,7 +24,7 @@ int main(void) {
 ''' + switch + r'''
         if (result != NV_OK) return 2;
 done:
-        unsigned want = (result==NV_WARN_MORE_PROCESSING_REQUIRED && !callback) ? 0 : count;
+        want = (result==NV_WARN_MORE_PROCESSING_REQUIRED && !callback) ? 0 : count;
         if (rpc.timeoutCount != want || rpcStatus != (result==ERROR ? ERROR : NV_OK))
             failures++;
     }
@@ -34,5 +35,5 @@ done:
 with tempfile.TemporaryDirectory() as d:
     for cc in ('gcc', 'clang'):
         exe = Path(d)/cc
-        subprocess.run([cc,'-std=c23','-Wall','-Werror','-fsanitize=undefined','-x','c','-','-o',exe], input=code.encode(), check=True)
+        subprocess.run([cc,'-std=c17','-Wall','-Werror','-fsanitize=undefined','-fno-sanitize-recover=all','-x','c','-','-o',exe], input=code.encode(), check=True)
         subprocess.run([exe],check=True)
