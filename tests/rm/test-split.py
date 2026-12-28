@@ -11,7 +11,7 @@ def section(name, first, last):
 
 node=section('inc/libraries/containers/btree.h','typedef struct NODE','NV_STATUS btreeEnumStart')
 tree=section('src/libraries/containers/btree/btree.c','static void _rotateLeft','NV_STATUS\nbtreeEnumStart')
-mapping=section('src/kernel/rmapi/mapping_list.c','NV_STATUS\nintermapRegisterDmaMapping','CLI_DMA_MAPPING_INFO *\nintermapGetDmaMapping')
+mapping=section('src/kernel/rmapi/mapping_list.c','NV_STATUS\nintermapPrepareDmaNode','CLI_DMA_MAPPING_INFO *\nintermapGetDmaMapping')
 vm='src/kernel/mem_mgr/virtual_mem.c'
 locals_=section(vm,'CLI_DMA_MAPPING_INFO *pDmaMappingInfoLeft = NULL;', '    if (hMemory != NV01_NULL_OBJECT)')
 body=section(vm,'    if (dmaOffset > pDmaMappingInfo->DmaOffset)\n','    // vGPU:')
@@ -32,6 +32,7 @@ typedef int NvBool,NV_STATUS,RsClient,OBJGPU;
 enum { NV_OK=0,NV_TRUE=1,NV_FALSE=0,NV_ERR_INVALID_ARGUMENT=2,NV_ERR_INVALID_POINTER,
  NV_ERR_INSERT_DUPLICATE_NAME,NV_ERR_OBJECT_NOT_FOUND,NV_ERR_INSUFFICIENT_RESOURCES,NV_ERR_INVALID_STATE };
 #define NV_ASSERT assert
+#define NV_ASSERT_OK(x) assert((x)==NV_OK)
 #define NV_ASSERT_CHECKED assert
 #define VALIDATE_NODE(x) ((void)0)
 #define VALIDATE_TREE(x) ((void)0)
@@ -61,7 +62,8 @@ static OBJGPU gpu;
 #define IS_VIRTUAL_WITH_SRIOV(x) 0
 #define RMCFG_FEATURE_PLATFORM_MODS 0
 #define RM_PAGE_SIZE 4096ULL
-#define memdescGetPageSize(d,t) RM_PAGE_SIZE
+static NvU64 alignmentOverride=RM_PAGE_SIZE;
+#define memdescGetPageSize(d,t) alignmentOverride
 #define RM_ALIGN_DOWN(x,a) ((x)&~((a)-1))
 #define RM_ALIGN_UP(x,a) RM_ALIGN_DOWN((x)+(a)-1,a)
 #define portMemAllocNonPaged(n) (++nth==failAt?NULL:malloc(n))
@@ -76,7 +78,17 @@ static int sub(Desc **d,NvU64 n){*d=malloc(sizeof(Desc));**d=(Desc){n,&gpu};retu
 #define memdescFree(p) ((void)0)
 #define memdescDestroy free
 #define gpuIsSplitVasManagementServerClientRmEnabled(p) 0
-#define dmaFreeMap(g,d,v,m,u,f) (calls++,dmaFail)
+static int observe(VirtualMemory *v,CLI_DMA_MAPPING_INFO *old){
+ calls++;
+ assert(v->pDevice->DevMemoryTable==&v->devMemoryTableNode);
+ for(int i=2;i<6;i++){
+  PNODE n=NULL;
+  assert(!btreeSearch(i*RM_PAGE_SIZE,&n,v->pDmaMappingList));
+  assert(n->Data==old && n->keyStart==2*RM_PAGE_SIZE && n->keyEnd==6*RM_PAGE_SIZE-1);
+ }
+ return dmaFail;
+}
+#define dmaFreeMap(g,d,v,m,u,f) observe(m,old)
 #define memdescGetAddressSpace(d) 0
 #define ADDR_FBMEM 1
 #define memdescUnmapIommu(...) ((void)0)
@@ -87,7 +99,7 @@ static int unmap(VirtualMemory *pVirtualMemory,CLI_DMA_MAPPING_INFO *old,NvU64 d
 ''' + locals_ + r'''
  pDmaMappingInfo=old;
 ''' + body + r'''
- if((dmaFail && calls)||failAt)assert(retained);
+ if((dmaFail && calls)||failAt||alignmentOverride!=RM_PAGE_SIZE)assert(retained);
  return status;
 }
 static CLI_DMA_MAPPING_INFO *add(VirtualMemory *v,int page,int size){
@@ -125,7 +137,6 @@ typedef struct {int bRemap;} VAS_MAP_FLAGS;
 typedef struct {OBJGPU *pGpu;} OBJGVASPACE,OBJVASPACE;
 typedef struct {PNODE pMapTree;} GVAS_BLOCK;
 #define NV_ERR_NO_MEMORY 10
-#define NV_ASSERT_OK(x) assert((x)==NV_OK)
 #define NV_ASSERT_OR_GOTO(x,label) do{if(!(x))goto label;}while(0)
 ''' + insert + remove + r'''
 static void checkVAS(int failure){
@@ -163,7 +174,26 @@ static void check_registration_cleanup(void){
  assert(!intermapDelDmaMapping(NULL,&v,existing->DmaOffset));
  assert(!d.DevMemoryTable && !v.pDmaMappingList);
 }
+static void check_aligned_overlap(int lo,int hi){
+ Device d={0};VirtualMemory v={.pDevice=&d,.bReserveVaOnAlloc=1};
+ failAt=calls=dmaFail=0;
+ CLI_DMA_MAPPING_INFO *old=add(&v,2,4);
+ PNODE original=v.pDmaMappingList;
+ alignmentOverride=2*RM_PAGE_SIZE;
+ assert(unmap(&v,old,lo*RM_PAGE_SIZE,(hi-lo)*RM_PAGE_SIZE)==NV_ERR_INVALID_STATE);
+ alignmentOverride=RM_PAGE_SIZE;
+ assert(!calls && d.DevMemoryTable==&v.devMemoryTableNode);
+ assert(v.pDmaMappingList==original && original->Data==old);
+ assert(original->keyStart==2*RM_PAGE_SIZE && original->keyEnd==6*RM_PAGE_SIZE-1);
+ assert(!original->left && !original->right);
+ free(old->pMemDesc);
+ assert(!intermapDelDmaMapping(NULL,&v,old->DmaOffset));
+}
 int main(void){
+ check_aligned_overlap(3,6);
+ check_aligned_overlap(2,5);
+ check_aligned_overlap(3,5);
+ puts("Overlapping aligned remainders rejected before dmaFreeMap: 3");
  check_registration_cleanup();
  puts("Device table and DMA insertion failure cleanup OK");
  for(int i=0;i<3;i++)checkVAS(i);
