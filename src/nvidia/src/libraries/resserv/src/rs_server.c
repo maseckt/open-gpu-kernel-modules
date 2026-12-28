@@ -31,6 +31,9 @@
 #include "nv_speculation_barrier.h"
 
 #if !RS_STANDALONE
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+#include "nvport/atomic.h"
+#endif
 #include "os/os.h"
 #include "rmapi/resource.h"
 #include "rmapi/rmapi_specific.h"
@@ -2538,6 +2541,20 @@ done:
     return status;
 }
 
+// Distinguish an exact lookup miss from a sized request in a gap.
+#if !RS_STANDALONE && defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+static void
+_traceUnmapMiss(RS_INTER_UNMAP_PARAMS *pParams)
+{
+    static PORT_ATOMIC NvU32 reports;
+    if (pParams->pbRetained != NULL && portAtomicIncrementU32(&reports) <= 32U)
+        NV_PRINTF(LEVEL_WARNING, "RS unmap miss: client=%x mapper=%x offset=%llx size=%llx\n",
+                  pParams->hClient, pParams->hMapper, pParams->dmaOffset, pParams->size);
+}
+#else
+#define _traceUnmapMiss(params) ((void)0)
+#endif
+
 static NV_STATUS
 serverInterUnmapInternal
 (
@@ -2559,12 +2576,18 @@ serverInterUnmapInternal
     if (!bPartialUnmap)
     {
         if (pInterMappings == NULL)
+        {
+            _traceUnmapMiss(pParams);
             return NV_ERR_OBJECT_NOT_FOUND;
+        }
 
         pMapping = mapFind(pInterMappings, unmapDmaOffset);
 
         if (pMapping == NULL)
+        {
+            _traceUnmapMiss(pParams);
             return NV_ERR_OBJECT_NOT_FOUND;
+        }
 
         pParams->dmaOffset = pMapping->dmaOffset;
         pParams->size = pMapping->size;
@@ -2576,9 +2599,15 @@ serverInterUnmapInternal
     else
     {
         NvU64 unmapEnd = 0;
+#if !RS_STANDALONE && defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        NvBool bSelected = NV_FALSE;
+#endif
 
         if (pInterMappings == NULL)
+        {
+            _traceUnmapMiss(pParams);
             return NV_OK;
+        }
 
         pMapping = mapFindLEQ(pInterMappings, unmapDmaOffset);
         if (pMapping == NULL)
@@ -2649,17 +2678,26 @@ serverInterUnmapInternal
                 continue;
             }
 
+#if !RS_STANDALONE && defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+            bSelected = NV_TRUE;
+#endif
             NV_ASSERT_OK_OR_GOTO(status,
                                  serverInterUnmapMapping(pServer, pClient, pMapperRef, pMapping, pParams, bPartialUnmap),
                                  done);
 
             pMapping = pNextMapping;
         }
+#if !RS_STANDALONE && defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        if (!bSelected)
+            _traceUnmapMiss(pParams);
+#endif
     }
 
 done:
     return status;
 }
+
+#undef _traceUnmapMiss
 
 NV_STATUS
 serverInterUnmap

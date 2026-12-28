@@ -22,6 +22,9 @@
  */
 
 #include "kernel/gpu/fifo/kernel_channel_group_api.h"
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+#include "nvport/atomic.h"
+#endif
 
 #include "kernel/core/locks.h"
 #include "kernel/gpu/fifo/kernel_channel_group.h"
@@ -606,6 +609,13 @@ done:
             ctxBufPoolReserve(pGpu, pKernelChannelGroup->pCtxBufPool, bufInfoList, bufCount));
         if (rmStatus != NV_OK)
         {
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+            static PORT_ATOMIC NvU32 reports;
+            if (portAtomicIncrementU32(&reports) <= 32U)
+                NV_PRINTF(LEVEL_WARNING, "Context reserve failed: client=%x group=%x engine=%x buffers=%u status=%x\n",
+                          pParams->hClient, pParams->hResource,
+                          (NvU32)pKernelChannelGroup->engineType, bufCount, rmStatus);
+#endif
             // Acquire the lock again for the cleanup path
             NV_ASSERT_OK_OR_RETURN(rmDeviceGpuLocksAcquire(pGpu, GPUS_LOCK_FLAGS_NONE, RM_LOCK_MODULES_FIFO));
             bLockAcquired = NV_TRUE;

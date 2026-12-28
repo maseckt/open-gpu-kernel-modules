@@ -2,6 +2,21 @@
 
 [Overview](README.md) · [Test coverage](TESTING.md) · [Release history](CHANGELOG.md)
 
+## Memory diagnostics
+
+Revision 10 adds eight warning sites. Define `NV_RM_PRESSURE_TRACE=1`
+when compiling RM to enable them. Release builds normally suppress
+`LEVEL_WARNING` in `nvDbg_PrintMsg`; the compile flag alone does not
+enable journal output. Use targeted `RmMsg` rules for the relevant sites.
+Keep output private: it may include virtual addresses and resource handles.
+
+Each site reports its first 32 occurrences. Filtering happens after the
+counter advances. `freeBytes` samples total free memory before rollback;
+it cannot establish the largest available contiguous allocation.
+`sameMapperHit` tests the requested start address in one mapper's DMA
+tree. It cannot establish ownership of a conflicting GVAS entry.
+Messages from concurrent requests may interleave.
+
 ## Experimental changes since 620.85.02-8
 
 - [#1733](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1733):

@@ -31,6 +31,9 @@
 
 /* ------------------------------------ Includes ----------------------------------- */
 #include "mem_mgr/pool_alloc.h"
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+#include "nvport/atomic.h"
+#endif
 #include "mem_mgr/vaspace.h"
 #include "gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.h"
 #include "class/cl90f1.h"
@@ -278,6 +281,21 @@ free_mem:
 
     return NV_OK;
 err:
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+    if (status == NV_ERR_NO_MEMORY)
+    {
+        static PORT_ATOMIC NvU32 reports;
+        if (portAtomicIncrementU32(&reports) <= 32U)
+        {
+            // Sample before rolling back earlier chunks. Other clients can
+            // change this total after the failed allocation.
+            NvU64 freeBytes = 0;
+            pmaGetFreeMemory(pMemReserveInfo->pPma, &freeBytes);
+            NV_PRINTF(LEVEL_WARNING, "PMA contiguous reserve: chunk=%llu bytes requested=%llu chunks completed=%llu freeBytes=%llu flags=%x\n",
+                      pageSize, numPages, i, freeBytes, (NvU32)allocOptions.flags);
+        }
+    }
+#endif
     for (;i > 0; i--)
     {
         NvU32 flags = pMemReserveInfo->bSkipScrub ? PMA_FREE_SKIP_SCRUB : 0;

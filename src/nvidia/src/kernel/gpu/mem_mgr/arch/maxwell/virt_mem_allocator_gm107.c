@@ -107,6 +107,9 @@
  */
 
 #include "core/core.h"
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+#include "nvport/atomic.h"
+#endif
 #include "gpu/gpu.h"
 #include "lib/base_utils.h"
 #include "gpu/mem_mgr/heap.h"
@@ -2221,6 +2224,15 @@ dmaUpdateVASpace_GF100
     if (bUnmap)
     {
         status = gvaspaceUnmapChecked(pGVAS, pGpu, vaLo, vaHi);
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        if (status != NV_OK)
+        {
+            static PORT_ATOMIC NvU32 reports;
+            if (portAtomicIncrementU32(&reports) <= 32U)
+                NV_PRINTF(LEVEL_WARNING, "VA unmap rejected: vas=%u range=%llx-%llx page=%llu status=%x\n",
+                          pVAS->vasUniqueId, vaLo, vaHi, pageSize, status);
+        }
+#endif
     }
     else
     {
@@ -2461,6 +2473,15 @@ dmaUpdateVASpace_GF100
             mapFlags.bRemap = readPte ||
                 (flags & DMA_UPDATE_VASPACE_FLAGS_ALLOW_REMAP);
             status = gvaspaceMap(pGVAS, pGpu, vaLo, vaHi, &mapTarget, mapFlags);
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+            if (status != NV_OK)
+            {
+                static PORT_ATOMIC NvU32 reports;
+                if (portAtomicIncrementU32(&reports) <= 32U)
+                    NV_PRINTF(LEVEL_WARNING, "VA map rejected: vas=%u range=%llx-%llx page=%llu status=%x\n",
+                              pVAS->vasUniqueId, vaLo, vaHi, pageSize, status);
+            }
+#endif
             NV_CHECK(LEVEL_ERROR, NV_OK == status);
         }
     }
@@ -2474,6 +2495,15 @@ done:
         kbusFlush_HAL(pGpu, pKernelBus, BUS_FLUSH_VIDEO_MEMORY |
                                         BUS_FLUSH_SYSTEM_MEMORY);
         tlbStatus = gvaspaceInvalidateTlb(pGVAS, pGpu, update_type);
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        if (tlbStatus != NV_OK)
+        {
+            static PORT_ATOMIC NvU32 reports;
+            if (portAtomicIncrementU32(&reports) <= 32U)
+                NV_PRINTF(LEVEL_WARNING, "VA TLB failure: vas=%u range=%llx-%llx page=%llu unmap=%u prior=%x tlb=%x\n",
+                          pVAS->vasUniqueId, vaLo, vaHi, pageSize, (NvU32)bUnmap, status, tlbStatus);
+        }
+#endif
         if (status == NV_OK)
             status = tlbStatus;
     }

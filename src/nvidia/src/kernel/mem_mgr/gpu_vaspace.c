@@ -30,6 +30,9 @@
 
 #include "gpu/mmu/kern_gmmu.h"
 #include "mem_mgr/gpu_vaspace.h"
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+#include "nvport/atomic.h"
+#endif
 #include "mem_mgr/fabric_vaspace.h"
 #include "gpu/mem_mgr/virt_mem_allocator_common.h"
 #include "gpu/mem_mgr/virt_mem_allocator.h"
@@ -4106,6 +4109,15 @@ _gvaspaceMappingInsert
 
     // The range must not already be mapped.
     status = btreeSearch(vaLo, &pMapNode, pVASBlock->pMapTree);
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+    if (status == NV_OK && pMapNode != NULL)
+    {
+        static PORT_ATOMIC NvU32 reports;
+        if (portAtomicIncrementU32(&reports) <= 32U)
+            NV_PRINTF(LEVEL_WARNING, "VA overlap: vas=%u request=%llx-%llx live=%llx-%llx\n",
+                      pVAS->vasUniqueId, vaLo, vaHi, pMapNode->keyStart, pMapNode->keyEnd);
+    }
+#endif
     NV_CHECK_OR_RETURN(LEVEL_ERROR, status != NV_OK, NV_ERR_INVALID_ARGUMENT);
 
     // Allocate and insert the new mapping node.

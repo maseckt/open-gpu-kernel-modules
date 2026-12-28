@@ -1,6 +1,12 @@
 # Changelog
 
-## 620.85.02-9 (experimental)
+## 620.85.02-10 (experimental)
+
+- Add opt-in warnings for failed contiguous reservations, channel group
+  reservations, mapping conflicts, unmap lookup misses and invalidation errors.
+  Allocation and mapping policies are unchanged.
+
+## 620.85.02-9
 
 - Prepare detached DMA remainder nodes before explicit local unmaps.
 - Keep map access flags out of implicit RM unmap requests.

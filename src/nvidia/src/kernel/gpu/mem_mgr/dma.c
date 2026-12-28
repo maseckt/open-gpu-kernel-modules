@@ -29,6 +29,9 @@
 ****************************************************************************/
 
 #include "core/core.h"
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+#include "nvport/atomic.h"
+#endif
 #include "gpu/gpu.h"
 #include "gpu/mem_mgr/virt_mem_allocator.h"
 #include "rmapi/control.h"
@@ -151,6 +154,9 @@ dmaAllocMap_IMPL
         swizzId = ref.pKernelMIGGpuInstance->swizzId;
     }
 
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+    const NvU64 requestedVa = vaddr;
+#endif
     status = dmaAllocMapping_HAL(pGpu,
                                  pDma,
                                  pVAS,
@@ -165,6 +171,26 @@ dmaAllocMap_IMPL
     {
         pDmaMappingInfo->DmaOffset = vaddr;
     }
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+    else if (pVAS != NULL && pVirtualMemory->bReserveVaOnAlloc)
+    {
+        static PORT_ATOMIC NvU32 reports;
+        if (portAtomicIncrementU32(&reports) <= 32U)
+        {
+            // A hit identifies a DMA interval on this mapper only. A shared
+            // VAS can also contain mappings from other objects.
+            NODE *pExisting = NULL;
+            NvBool hit = btreeSearch(requestedVa, &pExisting,
+                                     pVirtualMemory->pDmaMappingList) == NV_OK;
+            NV_PRINTF(LEVEL_WARNING, "DMA map rejected: client=%x mapper=%x vas=%u offset=%llx base=%llx status=%x device=%x memory=%x va=%llx sameMapperHit=%u dma=%llx-%llx\n",
+                      RES_GET_CLIENT_HANDLE(pVirtualMemory), RES_GET_HANDLE(pVirtualMemory),
+                      pVAS->vasUniqueId, pDmaMappingInfo->DmaOffset, baseVirtAddr, status,
+                      RES_GET_PARENT_HANDLE(pVirtualMemory), pMemory ? RES_GET_HANDLE(pMemory) : 0U,
+                      requestedVa, (NvU32)hit, hit ? pExisting->keyStart : 0ULL,
+                      hit ? pExisting->keyEnd : 0ULL);
+        }
+    }
+#endif
 
     return status;
 }

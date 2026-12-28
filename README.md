@@ -1,4 +1,4 @@
-# NVIDIA Open GPU Kernel Modules · 620.85.02-9 experimental
+# NVIDIA Open GPU Kernel Modules · 620.85.02-10 experimental
 
 [![RM checks on experimental](https://github.com/maseckt/open-gpu-kernel-modules/actions/workflows/rm.yml/badge.svg?branch=experimental)](https://github.com/maseckt/open-gpu-kernel-modules/actions/workflows/rm.yml)
 
@@ -10,6 +10,9 @@ changes submitted upstream. It adds
 error handling for GPU memory unmaps, channel cleanup and firmware replies.
 
 [Patch guide](PATCHES.md) · [Run the tests](TESTING.md) · [Changelog](CHANGELOG.md)
+
+Revision 10 adds [optional memory diagnostics](PATCHES.md#memory-diagnostics).
+They are disabled by default. Trace output can contain addresses and handles.
 
 | Reference | Contents |
 | --- | --- |
