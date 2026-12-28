@@ -1,6 +1,14 @@
 # Changelog
 
-## 620.85.02-8 (experimental)
+## 620.85.02-9 (experimental)
+
+- Prepare detached DMA remainder nodes before explicit local unmaps.
+- Keep map access flags out of implicit RM unmap requests.
+- Report the number of queued Xids discarded on work submission failure.
+- Extend DMA, ResServ, PCIe recovery and fence lifetime tests.
+- Late TLB failure handling remains unchanged.
+
+## 620.85.02-8
 
 - Added [five upstream changes](PATCHES.md#experimental-changes-since-6208502-7)
   for sync files, NVKMS cleanup, PCIe recovery, GSP reporting and DMA fences.

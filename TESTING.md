@@ -6,7 +6,8 @@ code with GCC and Clang under ASan and UBSan. It checks descriptor cleanup,
 PCIe error decisions, ISR lock release, fence references, timeouts and
 deferred GSP reporting. The queue stress test uses four producers and one
 worker. The delivered and explicitly dropped counts must sum to 40,000 per
-compiler; their ratio depends on scheduling.
+compiler; their ratio depends on scheduling. Fence tests cover pending
+lists, sequence wrap, external references and delayed release.
 
 These tests model kernel services with host substitutes. They do not
 exercise live PCIe recovery, concurrent device teardown, RCU grace periods
@@ -21,7 +22,7 @@ and an unprivileged account. No GPU or kernel headers are required.
 ```sh
 set -eu
 export UBSAN_OPTIONS=halt_on_error=1
-for test in guards split vas unmap; do
+for test in guards split flags vas unmap; do
     python3 "tests/rm/test-$test.py" .
 done
 python3 tests/rm/test-gsp.py src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c
@@ -34,7 +35,8 @@ fragment the test expects to extract.
 | Script | Expected coverage per compiler |
 | --- | --- |
 | [guards](tests/rm/test-guards.py) | 16 channel cleanup and 13 range validation cases |
-| [split](tests/rm/test-split.py) | 64 DMA splits, device and DMA insertion failures, GVAS split success and both allocation failures |
+| [split](tests/rm/test-split.py) | 64 DMA cases, original mapping visibility, three alignment conflicts, registration failures and GVAS splits |
+| [flags](tests/rm/test-flags.py) | Six automatic cleanups, six failed-map rollbacks and four explicit requests per ResServ configuration |
 | [vas](tests/rm/test-vas.py) | 12 pre-walk cases and three simulated late TLB failures |
 | [unmap](tests/rm/test-unmap.py) | Range alignment, shifted full unmaps, metadata copying and retention on failure |
 | [gsp](tests/rm/test-gsp.py) | 36 combinations of timeout count, callback presence and poll result |
@@ -43,7 +45,7 @@ The `Known limitation: 3 TLB errors` line is expected. Those cases verify
 that a late error can occur after the tree changes. They demonstrate the
 [remaining rollback problem](PATCHES.md#review-boundaries).
 
-The split test uses the driver's tree implementation with ASan and UBSan.
+The split and flag tests use ASan and UBSan.
 The other tests use UBSan. GPU operations, firmware replies and locking are
 simulated. A passing run cannot establish hardware recovery, concurrency
 safety or performance.
@@ -53,7 +55,7 @@ safety or performance.
 [RM checks](https://github.com/maseckt/open-gpu-kernel-modules/actions/workflows/rm.yml)
 runs on pushes and pull requests targeting `patched-620.85.02` or
 `experimental`. It replays the driver changes in a temporary Git index,
-checks the syntax of changed RM C files and runs the five scripts above.
+checks the syntax of changed RM C files and runs the six scripts above.
 To repeat the first two checks locally, use a clone with full history:
 
 ```sh

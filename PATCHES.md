@@ -2,6 +2,16 @@
 
 [Overview](README.md) · [Test coverage](TESTING.md) · [Release history](CHANGELOG.md)
 
+## Experimental changes since 620.85.02-8
+
+- [#1733](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1733):
+  adapt detached DMA nodes to the existing retention and alignment checks.
+- [#1735](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1735):
+  NVOS46 read-only access and NVOS47 deferred invalidation share bit 0.
+  Leave RM unmap flags zero during automatic cleanup and failed-map rollback.
+  Explicit NVOS47 requests and standalone ResServ keep their flags.
+- `5e6e576e`: count discarded Xids when scheduling deferred reporting fails.
+
 ## Experimental changes since 620.85.02-7
 
 | NVIDIA PR | Author | Integration and follow-up |
@@ -55,10 +65,10 @@ layers disagreeing about which addresses are mapped.
    when the caller supplied a size of zero. Shift normalization is limited
    to eligible system-memory mappings with 4 KiB descriptor and mapping
    pages, a 64 KiB big page and a shift in `[4 KiB, 64 KiB)`.
-2. **Stage the remaining ranges** (`d5d45208`). For ordinary explicit local
-   NV50 unmaps, narrow the original node temporarily and register the
-   remainders before `dmaFreeMap`. On registration failure, remove staged
-   nodes and restore the old keys without allocating a replacement.
+2. **Stage the remaining ranges**. For eligible explicit local NV50 unmaps,
+   prepare detached nodes and keep the original mapping visible through
+   `dmaFreeMap`. Publish the remainders only after success, preserving
+   the device table entry during replacement.
 3. **Report early failures** (`356f0e35`). The GM107 DMA path uses
    `gvaspaceUnmapChecked`. Acquire the walk context before changing the
    tree and propagate lookup, context and removal failures. Existing callers
@@ -66,7 +76,7 @@ layers disagreeing about which addresses are mapped.
 
 ## Review boundaries
 
-- The staging scheme assumes exclusive access while the node is narrowed.
+- The replacement still assumes exclusive access during tree updates.
   Reentrant readers need separate review. Teardown, kernel and peer paths
   have different lifetime rules.
 - A failed TLB invalidation after a successful walk can leave GVAS changed

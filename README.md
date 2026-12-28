@@ -1,9 +1,12 @@
-# NVIDIA Open GPU Kernel Modules · 620.85.02-8 experimental
+# NVIDIA Open GPU Kernel Modules · 620.85.02-9 experimental
 
 [![RM checks on experimental](https://github.com/maseckt/open-gpu-kernel-modules/actions/workflows/rm.yml/badge.svg?branch=experimental)](https://github.com/maseckt/open-gpu-kernel-modules/actions/workflows/rm.yml)
 
 **Experimental community fork** of [NVIDIA's 620.85.02 release](https://github.com/NVIDIA/open-gpu-kernel-modules/tree/620.85.02).
-This branch integrates changes from 16 upstream pull requests and adds
+This branch integrates changes from 16 upstream pull requests and includes
+[DMA split](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1733) and
+[unmap flag](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1735)
+changes submitted upstream. It adds
 error handling for GPU memory unmaps, channel cleanup and firmware replies.
 
 [Patch guide](PATCHES.md) · [Run the tests](TESTING.md) · [Changelog](CHANGELOG.md)
@@ -13,6 +16,7 @@ error handling for GPU memory unmaps, channel cleanup and firmware replies.
 | `main` | Unmodified NVIDIA source baseline |
 | `patched-620.85.02` | Integrated changes and regression tests |
 | `experimental` | Development branch for follow-up work |
+| `620.85.02-8` | Signed tag for the integration on `patched-620.85.02` |
 | `620.85.02-7` | Signed tag for the first published integration |
 
 **Before deploying:** the rollback logic covers specific failures before
