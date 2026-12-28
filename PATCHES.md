@@ -2,6 +2,23 @@
 
 [Overview](README.md) · [Test coverage](TESTING.md) · [Release history](CHANGELOG.md)
 
+## Experimental changes since 620.85.02-7
+
+| NVIDIA PR | Author | Integration and follow-up |
+| --- | --- | --- |
+| [#1711](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1711) | Gavinbombay | Release the reserved descriptor when sync file creation returns NULL. |
+| [#1557](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1557) | Nirusaki-Malaal | Unwind only acquired NVKMS resources on early allocation failure. Includes the original host tests. |
+| [#1647](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1647) | Zwannfrederick | Handle PCIe error recovery and release the ISR lock on device loss. `d000d8c7` scopes the deferred work flag to the two device unlock paths. |
+| [#1578](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1578) | zichul | Defer eligible OOB Xid reports during atomic or recursive polling. `8677d9eb` hands off pending work after eight RPCs. The limit bounds RPC count per pass, not elapsed time. |
+| [#1597](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1597) | diogochaves | Allow semaphore surface fences to detach on supported kernels. `996c0ed9` keeps PRIME's 96 ms cap for otherwise unlimited waits, pins the module for custom release callbacks and uses `dma_fence_free()` for RCU cleanup. |
+
+These are experimental integrations. Normal module removal may remain
+blocked as long as another client retains a pinned fence. Avoid forced
+unload. Queue saturation and failed submissions can discard diagnostic
+messages. The base release's rollback limitations still apply.
+
+## Base series
+
 The signed `620.85.02-7` tag starts from NVIDIA commit `f6913565e860`.
 Each linked PR belongs to its original authors. The integration commits
 record the upstream head hashes so reviewers can identify the exact

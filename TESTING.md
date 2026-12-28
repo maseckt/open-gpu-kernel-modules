@@ -1,5 +1,17 @@
 # Host regression tests
 
+On `experimental`, also run `python3 tests/experimental/run.py` from the
+repository root. This runs the NVKMS tests and compiles extracted driver
+code with GCC and Clang under ASan and UBSan. It checks descriptor cleanup,
+PCIe error decisions, ISR lock release, fence references, timeouts and
+deferred GSP reporting. The queue stress test uses four producers and one
+worker. The delivered and explicitly dropped counts must sum to 40,000 per
+compiler; their ratio depends on scheduling.
+
+These tests model kernel services with host substitutes. They do not
+exercise live PCIe recovery, concurrent device teardown, RCU grace periods
+or module unloading.
+
 Run these checks from the repository root on Linux. They need Python 3,
 `gcc` and `clang` on `PATH`, plus the AddressSanitizer and UndefinedBehaviorSanitizer
 runtimes. Both compilers must support C17. The tests

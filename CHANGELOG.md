@@ -1,5 +1,14 @@
 # Changelog
 
+## 620.85.02-8 (experimental)
+
+- Added [five upstream changes](PATCHES.md#experimental-changes-since-6208502-7)
+  for sync files, NVKMS cleanup, PCIe recovery, GSP reporting and DMA fences.
+- Limited GSP batch size and the scope of deferred work suppression.
+- Preserved PRIME wait semantics with a module lifetime reference.
+- Added host regression coverage for all five integrations. Hardware
+  recovery, interrupt timing and driver unload remain unverified.
+
 ## 620.85.02-7
 
 First published integration, based on the NVIDIA 620.85.02 source release.
