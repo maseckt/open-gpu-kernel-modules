@@ -35,6 +35,7 @@
 #include "nv_drm_common_ioctl.h"
 
 #include <linux/dma-fence.h>
+#include <linux/module.h>
 
 #if defined(NV_DRM_SYNCOBJ_FEATURES_PRESENT)
 #include <drm/drm_syncobj.h>
@@ -51,12 +52,16 @@
  * dma_fence_ops to stay loaded as long as the dma_fence exists"
  * (include/linux/dma-fence.h).
  *
- * Nothing keeps nvidia-drm loaded for its fences: a signaled fence can stay
+ * A signaled fence can stay
  * referenced from a sync_file, or from a drm_syncobj of another device, after
  * the last file on this device is closed. Unloading the module then leaves
  * dma_fence_release() calling into freed memory. So on kernels that detach,
- * the fence ops below implement neither callback: the kernel frees the fence
- * with kfree_rcu() and waits with dma_fence_default_wait().
+ * the semaphore surface ops omit both callbacks. The kernel frees the
+ * fence with kfree_rcu() and waits with dma_fence_default_wait().
+ *
+ * PRIME retains its wait callback to bound otherwise infinite waits to
+ * 96 ms. Hold one module reference per PRIME fence until final release,
+ * and do the same for semaphore surfaces on kernels without detachment.
  *
  * The commit has no API of its own to test for; the inline fence lock, commit
  * 1f32f310a13c ("dma-buf: inline spinlock for fence protection v5"), was
@@ -108,17 +113,10 @@ struct nv_drm_prime_fence_context {
 };
 
 struct nv_drm_prime_fence {
-    /* Must be first: without .release, the kernel frees the dma_fence. */
     struct dma_fence base;
     struct list_head list_entry;
     spinlock_t lock;
 };
-
-static inline
-struct nv_drm_prime_fence *to_nv_drm_prime_fence(struct dma_fence *fence)
-{
-    return container_of(fence, struct nv_drm_prime_fence, base);
-}
 
 static const char*
 nv_drm_gem_fence_op_get_driver_name(struct dma_fence *fence)
@@ -138,11 +136,11 @@ static bool nv_drm_gem_prime_fence_op_enable_signaling(struct dma_fence *fence)
     return true;
 }
 
-#if !defined(NV_DRM_FENCE_DETACHES_ON_SIGNAL)
-static void nv_drm_gem_prime_fence_op_release(struct dma_fence *fence)
+static void nv_drm_pinned_fence_release(struct dma_fence *fence)
 {
-    struct nv_drm_prime_fence *nv_fence = to_nv_drm_prime_fence(fence);
-    nv_drm_free(nv_fence);
+    /* The core frees the enclosing allocation after an RCU grace period. */
+    dma_fence_free(fence);
+    module_put(THIS_MODULE);
 }
 
 static signed long
@@ -163,16 +161,13 @@ nv_drm_gem_prime_fence_op_wait(struct dma_fence *fence,
                               (timeout == MAX_SCHEDULE_TIMEOUT) ?
                                   msecs_to_jiffies(96) : timeout);
 }
-#endif /* !NV_DRM_FENCE_DETACHES_ON_SIGNAL */
 
 static const struct dma_fence_ops nv_drm_gem_prime_fence_ops = {
     .get_driver_name = nv_drm_gem_fence_op_get_driver_name,
     .get_timeline_name = nv_drm_gem_prime_fence_op_get_timeline_name,
     .enable_signaling = nv_drm_gem_prime_fence_op_enable_signaling,
-#if !defined(NV_DRM_FENCE_DETACHES_ON_SIGNAL)
-    .release = nv_drm_gem_prime_fence_op_release,
+    .release = nv_drm_pinned_fence_release,
     .wait = nv_drm_gem_prime_fence_op_wait,
-#endif
 };
 
 static inline void
@@ -386,6 +381,14 @@ static struct dma_fence *__nv_drm_prime_fence_context_create_fence(
         goto out;
     }
 
+    /* A signaled PRIME fence may still be held by another device. */
+    BUILD_BUG_ON(offsetof(struct nv_drm_prime_fence, base) != 0);
+    if (!try_module_get(THIS_MODULE)) {
+        nv_drm_free(nv_fence);
+        ret = -ENODEV;
+        goto out;
+    }
+
     spin_lock(&nv_prime_fence_context->lock);
 
     /*
@@ -399,9 +402,6 @@ static struct dma_fence *__nv_drm_prime_fence_context_create_fence(
     INIT_LIST_HEAD(&nv_fence->list_entry);
 
     spin_lock_init(&nv_fence->lock);
-
-    /* Without .release, the kernel frees the fence through its dma_fence. */
-    BUILD_BUG_ON(offsetof(struct nv_drm_prime_fence, base) != 0);
 
     dma_fence_init(&nv_fence->base, &nv_drm_gem_prime_fence_ops,
                    &nv_fence->lock, nv_prime_fence_context->base.context,
@@ -1374,12 +1374,6 @@ int nv_drm_semsurf_fence_ctx_create_ioctl(struct drm_device *dev,
     return err;
 }
 
-static inline struct nv_drm_semsurf_fence*
-to_nv_drm_semsurf_fence(struct dma_fence *fence)
-{
-    return container_of(fence, struct nv_drm_semsurf_fence, base);
-}
-
 static const char*
 __nv_drm_semsurf_fence_op_get_timeline_name(struct dma_fence *fence)
 {
@@ -1393,23 +1387,12 @@ __nv_drm_semsurf_fence_op_enable_signaling(struct dma_fence *fence)
     return true;
 }
 
-#if !defined(NV_DRM_FENCE_DETACHES_ON_SIGNAL)
-static void
-__nv_drm_semsurf_fence_op_release(struct dma_fence *fence)
-{
-    struct nv_drm_semsurf_fence *nv_fence =
-        to_nv_drm_semsurf_fence(fence);
-
-    nv_drm_free(nv_fence);
-}
-#endif
-
 static const struct dma_fence_ops nv_drm_semsurf_fence_ops = {
     .get_driver_name = nv_drm_gem_fence_op_get_driver_name,
     .get_timeline_name = __nv_drm_semsurf_fence_op_get_timeline_name,
     .enable_signaling = __nv_drm_semsurf_fence_op_enable_signaling,
 #if !defined(NV_DRM_FENCE_DETACHES_ON_SIGNAL)
-    .release = __nv_drm_semsurf_fence_op_release,
+    .release = nv_drm_pinned_fence_release,
     .wait = dma_fence_default_wait,
 #endif
 #if defined(NV_DMA_FENCE_OPS_HAS_USE_64BIT_SEQNO)
@@ -1496,8 +1479,15 @@ static struct dma_fence *__nv_drm_semsurf_fence_ctx_create_fence(
     nv_fence->wait_value = wait_value;
 #endif
 
-    /* Without .release, the kernel frees the fence through its dma_fence. */
+    /* Both release paths pass the embedded fence to dma_fence_free(). */
     BUILD_BUG_ON(offsetof(struct nv_drm_semsurf_fence, base) != 0);
+#if !defined(NV_DRM_FENCE_DETACHES_ON_SIGNAL)
+    if (!try_module_get(THIS_MODULE)) {
+        nv_drm_free(nv_fence);
+        ret = -ENODEV;
+        goto out;
+    }
+#endif
 
     /* Initializes the fence with one reference (for the caller) */
     dma_fence_init(fence, &nv_drm_semsurf_fence_ops,
