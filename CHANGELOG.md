@@ -1,6 +1,14 @@
 # Changelog
 
-## 620.85.02-10 (experimental)
+## 620.85.02-11 (experimental)
+
+- Release acquired system page groups directly if allocation fails before
+  accounting and page attribute changes.
+- Integrate display semaphore handling from #1663. Prepare input fences for
+  all affected CRTCs before swapping state or queuing flip events.
+- Errors after the state swap can still leave flip events pending.
+
+## 620.85.02-10
 
 - Add opt-in warnings for failed contiguous reservations, channel group
   reservations, mapping conflicts, unmap lookup misses and invalidation errors.

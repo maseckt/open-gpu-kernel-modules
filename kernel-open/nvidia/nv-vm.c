@@ -1063,7 +1063,18 @@ nv_alloc_system_pages
 failed:
     nv_printf(NV_DBG_MEMINFO,
         "NVRM: VM: %s: failed to allocate memory\n", __FUNCTION__);
-    nv_free_system_pages(at);
+
+    /*
+     * Acquisition failed before accounting or changing page attributes.
+     * i counts acquired groups, including those removed from the pool.
+     * Return them directly without allocating pool metadata under pressure.
+     */
+    while (i != 0)
+    {
+        --i;
+        NV_FREE_PAGES(at->page_table[i * os_pages_in_page].virt_addr, at->order);
+    }
+
     return NV_ERR_NO_MEMORY;
 }
 

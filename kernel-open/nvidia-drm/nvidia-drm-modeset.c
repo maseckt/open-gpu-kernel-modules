@@ -48,6 +48,7 @@
 #endif
 
 #include <linux/dma-fence.h>
+#include <linux/list.h>
 #include <linux/mm.h>
 #include <linux/slab.h>
 
@@ -165,10 +166,25 @@ static int __nv_drm_put_back_post_fence_fd(
     return ret;
 }
 
+/*
+ * entry is owned solely by the committing thread's stack-local
+ * pending_semaphores list prior to hand-off or rollback; the fence callback
+ * never traverses it. The plane state's original fence reference is consumed
+ * by __nv_drm_plane_fence_cb() (or dropped by rollback if callback removal
+ * succeeds), while fence_data->fence holds a separate reference for the
+ * committing thread across callback removal and hand-off.
+ */
 struct nv_drm_plane_fence_cb_data {
     struct dma_fence_cb dma_fence_cb;
+    struct list_head entry;
     struct nv_drm_device *nv_dev;
+    struct dma_fence *fence;
+    struct NvKmsKapiLayerRequestedConfig *plane_req_config;
     NvU32 semaphore_index;
+    bool cb_registered;
+    bool completed;
+    bool canceled;
+    bool handed_off;
 };
 
 static void
@@ -180,17 +196,101 @@ __nv_drm_plane_fence_cb(
     struct nv_drm_plane_fence_cb_data *fence_data =
         container_of(cb_data, typeof(*fence_data), dma_fence_cb);
     struct nv_drm_device *nv_dev = fence_data->nv_dev;
+    unsigned long flags;
+    bool free_now;
 
     dma_fence_put(fence);
-    nvKms->signalDisplaySemaphore(nv_dev->pDevice, fence_data->semaphore_index);
-    nv_drm_free(fence_data);
+
+    spin_lock_irqsave(&nv_dev->display_semaphores.lock, flags);
+    if (!fence_data->canceled) {
+        nvKms->signalDisplaySemaphore(nv_dev->pDevice,
+                                      fence_data->semaphore_index);
+    }
+    fence_data->completed = true;
+    free_now = fence_data->handed_off;
+    spin_unlock_irqrestore(&nv_dev->display_semaphores.lock, flags);
+
+    if (free_now) {
+        nv_drm_free(fence_data);
+    }
+}
+
+static void
+nv_drm_commit_pending_semaphores(struct list_head *pending_semaphores)
+{
+    struct nv_drm_plane_fence_cb_data *fence_data, *tmp;
+
+    list_for_each_entry_safe(fence_data, tmp, pending_semaphores, entry) {
+        struct nv_drm_device *nv_dev = fence_data->nv_dev;
+        unsigned long flags;
+        bool free_now;
+
+        list_del(&fence_data->entry);
+        dma_fence_put(fence_data->fence);
+        fence_data->fence = NULL;
+
+        spin_lock_irqsave(&nv_dev->display_semaphores.lock, flags);
+        free_now = fence_data->completed;
+        if (!free_now) {
+            fence_data->handed_off = true;
+        }
+        spin_unlock_irqrestore(&nv_dev->display_semaphores.lock, flags);
+
+        if (free_now) {
+            nv_drm_free(fence_data);
+        }
+    }
+}
+
+static void
+nv_drm_cancel_pending_semaphores(struct list_head *pending_semaphores)
+{
+    struct nv_drm_plane_fence_cb_data *fence_data, *tmp;
+
+    list_for_each_entry_safe(fence_data, tmp, pending_semaphores, entry) {
+        struct nv_drm_device *nv_dev = fence_data->nv_dev;
+        struct dma_fence *fence = fence_data->fence;
+        unsigned long flags;
+        bool removed = false;
+        bool free_now = true;
+
+        list_del(&fence_data->entry);
+        fence_data->plane_req_config->config.syncParams.semaphoreSpecified =
+            false;
+        fence_data->plane_req_config->config.syncParams.u.semaphore.index = 0;
+
+        if (fence_data->cb_registered) {
+            removed = dma_fence_remove_callback(fence,
+                                                &fence_data->dma_fence_cb);
+        }
+
+        spin_lock_irqsave(&nv_dev->display_semaphores.lock, flags);
+        if (!removed && !fence_data->completed) {
+            fence_data->canceled = true;
+            fence_data->handed_off = true;
+            free_now = false;
+        }
+        nvKms->cancelDisplaySemaphore(nv_dev->pDevice,
+                                      fence_data->semaphore_index);
+        spin_unlock_irqrestore(&nv_dev->display_semaphores.lock, flags);
+
+        if (removed) {
+            dma_fence_put(fence);
+        }
+        dma_fence_put(fence);
+
+        if (free_now) {
+            nv_drm_free(fence_data);
+        }
+    }
 }
 
 static int __nv_drm_convert_in_fences(
     struct nv_drm_device *nv_dev,
     nv_drm_atomic_state_base_t *state,
     struct drm_crtc *crtc,
-    struct drm_crtc_state *crtc_state)
+    struct drm_crtc_state *crtc_state,
+    struct list_head *pending_semaphores)
 {
     struct drm_plane *plane = NULL;
     struct drm_plane_state *plane_state = NULL;
@@ -199,11 +299,13 @@ static int __nv_drm_convert_in_fences(
     struct NvKmsKapiHeadRequestedConfig *head_req_config =
         &to_nv_crtc_state(crtc_state)->req_config;
     struct nv_drm_plane_fence_cb_data *fence_data;
-    uint32_t semaphore_index;
+    unsigned long flags;
+    uint32_t semaphore_index = 0;
     uint32_t idx_count;
     int ret, i;
 
-    if (!crtc_state->active) {
+    if (!crtc_state->active ||
+        (head_req_config->modeSetConfig.numDisplays == 0)) {
         return 0;
     }
 
@@ -241,13 +343,13 @@ static int __nv_drm_convert_in_fences(
                 plane_req_config->config.syncParams.preSyncptSpecified = true;
                 continue;
             }
-
-            if (dma_fence_is_signaled(plane_state->fence)) {
-                dma_fence_put(plane_state->fence);
-                plane_state->fence = NULL;
-                continue;
-            }
 #endif
+        }
+
+        if (dma_fence_is_signaled(plane_state->fence)) {
+            dma_fence_put(plane_state->fence);
+            plane_state->fence = NULL;
+            continue;
         }
 
         /*
@@ -259,12 +361,14 @@ static int __nv_drm_convert_in_fences(
             return -EINVAL;
         }
 
+        spin_lock_irqsave(&nv_dev->display_semaphores.lock, flags);
         for (idx_count = 0; idx_count < nv_dev->display_semaphores.count; idx_count++) {
             semaphore_index = nv_drm_next_display_semaphore(nv_dev);
             if (nvKms->tryInitDisplaySemaphore(nv_dev->pDevice, semaphore_index)) {
                 break;
             }
         }
+        spin_unlock_irqrestore(&nv_dev->display_semaphores.lock, flags);
 
         if (idx_count == nv_dev->display_semaphores.count) {
             NV_DRM_DEV_LOG_ERR(
@@ -277,49 +381,53 @@ static int __nv_drm_convert_in_fences(
             return -EAGAIN;
         }
 
-        plane_req_config->config.syncParams.semaphoreSpecified = true;
-        plane_req_config->config.syncParams.u.semaphore.index = semaphore_index;
-
         fence_data = nv_drm_calloc(1, sizeof(*fence_data));
 
         if (!fence_data) {
             NV_DRM_DEV_LOG_ERR(
                 nv_dev,
                 "Failed to allocate callback data for plane fence");
+            spin_lock_irqsave(&nv_dev->display_semaphores.lock, flags);
             nvKms->cancelDisplaySemaphore(nv_dev->pDevice, semaphore_index);
+            spin_unlock_irqrestore(&nv_dev->display_semaphores.lock, flags);
             return -ENOMEM;
         }
 
+        plane_req_config->config.syncParams.semaphoreSpecified = true;
+        plane_req_config->config.syncParams.u.semaphore.index = semaphore_index;
+
         fence_data->nv_dev = nv_dev;
+        fence_data->fence = dma_fence_get(plane_state->fence);
+        fence_data->plane_req_config = plane_req_config;
         fence_data->semaphore_index = semaphore_index;
+        list_add_tail(&fence_data->entry, pending_semaphores);
 
         ret = dma_fence_add_callback(plane_state->fence,
                                      &fence_data->dma_fence_cb,
                                      __nv_drm_plane_fence_cb);
 
         switch (ret) {
+        case 0:
+            fence_data->cb_registered = true;
+            plane_state->fence = NULL;
+            break;
         case -ENOENT:
             /* The fence is already signaled */
             __nv_drm_plane_fence_cb(plane_state->fence,
                                     &fence_data->dma_fence_cb);
-#if defined(fallthrough)
-            fallthrough;
-#else
-            /* Fallthrough */
-#endif
-        case 0:
-            /*
-             * The plane state's fence reference has either been consumed or
-             * belongs to the outstanding callback now.
-             */
             plane_state->fence = NULL;
             break;
         default:
             NV_DRM_DEV_LOG_ERR(
                 nv_dev,
                 "Failed plane fence callback registration");
-            /* Fence callback registration failed */
+            list_del(&fence_data->entry);
+            plane_req_config->config.syncParams.semaphoreSpecified = false;
+            plane_req_config->config.syncParams.u.semaphore.index = 0;
+            spin_lock_irqsave(&nv_dev->display_semaphores.lock, flags);
             nvKms->cancelDisplaySemaphore(nv_dev->pDevice, semaphore_index);
+            spin_unlock_irqrestore(&nv_dev->display_semaphores.lock, flags);
+            dma_fence_put(fence_data->fence);
             nv_drm_free(fence_data);
             return ret;
         }
@@ -383,10 +491,11 @@ static int __nv_drm_get_syncpt_data(
 }
 
 /**
- * nv_drm_atomic_commit - validate/commit modeset config
+ * nv_drm_atomic_apply_modeset_config - validate/commit modeset config
  * @dev: DRM device
  * @state: atomic state tracking atomic update
  * @commit: commit/check modeset config associated with atomic update
+ * @pending_semaphores: prepared reservations, NULL for validation
  *
  * @state tracks atomic update and modeset objects affected
  * by the atomic update, but the state of the modeset objects it contains
@@ -404,12 +513,13 @@ static int __nv_drm_get_syncpt_data(
  *   5. Cleanup old state.
  *
  * The function nv_drm_atomic_apply_modeset_config() is getting called
- * at stages (1) and (4) after drm_atomic_helper_swap_state().
+ * at stages (1) and (4), respectively before and after the state swap.
  */
 static int
 nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
                                    nv_drm_atomic_state_base_t *state,
-                                   bool commit)
+                                   bool commit,
+                                   struct list_head *pending_semaphores)
 {
     struct nv_drm_device *nv_dev = to_nv_device(dev);
     struct NvKmsKapiRequestedModeSetConfig *requested_config =
@@ -424,27 +534,8 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
      * If sub-owner permission was granted to another NVKMS client, disallow
      * modesets through the DRM interface.
      */
-    if (nv_dev->subOwnershipGranted) {
+    if (!commit && nv_dev->subOwnershipGranted) {
         return -EINVAL;
-    }
-
-    if (commit) {
-        /*
-         * This function does what is necessary to prepare the framebuffers
-         * attached to each new plane in the state for scan out, mostly by
-         * calling back into driver callbacks the NVIDIA driver does not
-         * provide. The end result is that all it does on the NVIDIA driver
-         * is populate the plane state's dma fence pointers with any implicit
-         * sync fences attached to the GEM objects associated with those planes
-         * in the new state, prefering explicit sync fences when appropriate.
-         * This must be done prior to converting the per-plane fences to
-         * semaphore waits below.
-         */
-        ret = drm_atomic_helper_prepare_planes(dev, state);
-
-        if (ret) {
-            return ret;
-        }
     }
 
     memset(requested_config, 0, sizeof(*requested_config));
@@ -481,15 +572,6 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
 
                 nv_new_crtc_state->nv_flip = NULL;
             }
-
-            ret = __nv_drm_convert_in_fences(nv_dev,
-                                             state,
-                                             crtc,
-                                             new_crtc_state);
-
-            if (ret != 0) {
-                return ret;
-            }
         }
 
         /*
@@ -514,7 +596,14 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
                                    requested_config,
                                    &reply_config,
                                    commit)) {
+        if (commit) {
+            nv_drm_cancel_pending_semaphores(pending_semaphores);
+        }
         return -EINVAL;
+    }
+
+    if (commit) {
+        nv_drm_commit_pending_semaphores(pending_semaphores);
     }
 
 #ifdef NV_DRM_SUPPORT_CONTENT_PROTECTION_PROPERTY
@@ -656,7 +745,7 @@ int nv_drm_atomic_check(struct drm_device *dev,
     }
 
     ret = nv_drm_atomic_apply_modeset_config(dev,
-                                             state, false /* commit */);
+                                             state, false /* commit */, NULL);
 
 done:
     return ret;
@@ -769,6 +858,7 @@ int nv_drm_atomic_commit(struct drm_device *dev,
                          nv_drm_atomic_state_base_t *state,
                          bool nonblock)
 {
+    LIST_HEAD(pending_semaphores);
     int ret = -EBUSY;
 
     int i;
@@ -821,6 +911,28 @@ int nv_drm_atomic_commit(struct drm_device *dev,
         }
     }
 
+    if (nv_dev->subOwnershipGranted) {
+        return -EINVAL;
+    }
+
+    /*
+     * Collect implicit fences and reserve semaphores for every affected
+     * CRTC before publishing any new state or queuing flip events. A
+     * failure on a later CRTC must leave earlier flip queues untouched.
+     */
+    ret = drm_atomic_helper_prepare_planes(dev, state);
+    if (ret != 0) {
+        return ret;
+    }
+
+    for_each_new_crtc_in_state(state, crtc, crtc_state, i) {
+        ret = __nv_drm_convert_in_fences(nv_dev, state, crtc, crtc_state,
+                                         &pending_semaphores);
+        if (ret != 0) {
+            goto unprepare;
+        }
+    }
+
     /*
      * nv_drm_atomic_commit_internal()
      * implements blocking/non-blocking atomic commit using
@@ -833,7 +945,7 @@ int nv_drm_atomic_commit(struct drm_device *dev,
 
     ret = drm_atomic_helper_swap_state(state, false /* stall */);
     if (WARN_ON(ret != 0)) {
-        return ret;
+        goto unprepare;
     }
 
     /*
@@ -851,7 +963,7 @@ int nv_drm_atomic_commit(struct drm_device *dev,
 
     if ((ret = nv_drm_atomic_apply_modeset_config(
                     dev,
-                    state, true /* commit */)) != 0) {
+                    state, true /* commit */, &pending_semaphores)) != 0) {
         NV_DRM_DEV_LOG_ERR(
             nv_dev,
             "Failed to apply atomic modeset.  Error code: %d",
@@ -957,6 +1069,11 @@ done:
      */
 
     return 0;
+
+unprepare:
+    nv_drm_cancel_pending_semaphores(&pending_semaphores);
+    drm_atomic_helper_unprepare_planes(dev, state);
+    return ret;
 }
 
 void nv_drm_handle_flip_occurred(struct nv_drm_device *nv_dev,

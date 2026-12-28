@@ -2,6 +2,22 @@
 
 [Overview](README.md) · [Test coverage](TESTING.md) · [Release history](CHANGELOG.md)
 
+## Revision 11
+
+- [#1278](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1278)
+  by plopresti describes cleanup after partial system memory allocation.
+  This fork follows [Zwannfrederick's suggestion](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1278#issuecomment-7522201554):
+  return acquired groups directly, including groups taken from the pool.
+  At this stage the allocator has yet to change cache attributes or account
+  for the allocation. Normal release of a completed allocation is unchanged.
+- [#1663](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1663)
+  by a-pushkin clears transient layer synchronization state on duplication
+  and tracks display semaphore reservations through commit or cancellation.
+  This fork also prepares all affected CRTCs before swapping DRM state.
+  If fence conversion fails, the driver cancels reservations and calls
+  `drm_atomic_helper_unprepare_planes`. Check that the target kernel exports
+  this helper. Failures after the swap can still leave flip events pending.
+
 ## Memory diagnostics
 
 Revision 10 adds eight warning sites. Define `NV_RM_PRESSURE_TRACE=1`
