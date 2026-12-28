@@ -8199,6 +8199,8 @@ _gpuSendOobXidRpc
     return status;
 }
 
+static void _gpuScheduleOobXidDrain(OBJGPU *, GPU_OOB_XID_QUEUE *, NvU32);
+
 /*!
  * @brief Work item callback to drain deferred OOB XID RPCs in process context.
  *
@@ -8221,6 +8223,7 @@ _gpuLogOobXidMessageWorkItem
     OBJGPU            *pGpu = gpumgrGetGpu(gpuInstance);
     GPU_OOB_XID_QUEUE *pQueue;
     NvU32              workItemEpoch = (NvU32)(NvUPtr)pArgs;
+    NvU32              remaining = GPU_OOB_XID_QUEUE_CAPACITY;
 
     if ((pGpu == NULL) || (gpuInstance >= NV_MAX_DEVICES))
     {
@@ -8256,6 +8259,15 @@ _gpuLogOobXidMessageWorkItem
             return;
         }
 
+        // An RPC can itself cause another XID. Yield the device lock after
+        // one ring's worth of work, keeping the pending bit across handoff.
+        if (remaining == 0U)
+        {
+            portSyncSpinlockRelease(pQueue->pLock);
+            _gpuScheduleOobXidDrain(pGpu, pQueue, workItemEpoch);
+            return;
+        }
+        remaining--;
         entry = pQueue->entries[pQueue->head];
         pQueue->head = (pQueue->head + 1U) % GPU_OOB_XID_QUEUE_CAPACITY;
         pQueue->count--;
@@ -8370,35 +8382,35 @@ _gpuDeferOobXidMessage
 
     if (bNeedQueue)
     {
-        OsQueueWorkItemFlags flags = { 0 };
-        NV_STATUS            status;
+        _gpuScheduleOobXidDrain(pGpu, pQueue, workItemEpoch);
+    }
+}
 
-        //
-        // Avoid taking the global RM API lock in steady state (when
-        // WORKITEM_FLAGS_API_LOCK_READ_ONLY escalates to the global API write
-        // lock), while keeping READ_ONLY prior to state load so deferred work
-        // serializes behind RmInitAdapter / rm_power_management's API lock.
-        //
-        flags.apiLock              = gpuIsStateLoaded(pGpu) ?
-                                         WORKITEM_FLAGS_API_LOCK_NOT_ACQUIRED :
-                                         WORKITEM_FLAGS_API_LOCK_READ_ONLY;
-        flags.bLockGpuGroupDevice  = NV_TRUE;
-        flags.bRequiresGpu         = NV_TRUE;
-        flags.bDontFreeParams      = NV_TRUE;
-        flags.bFallbackToDpc       = NV_TRUE;
+static void
+_gpuScheduleOobXidDrain
+(
+    OBJGPU            *pGpu,
+    GPU_OOB_XID_QUEUE *pQueue,
+    NvU32              workItemEpoch
+)
+{
+    OsQueueWorkItemFlags flags = { 0 };
+    NV_STATUS            status;
 
-        status = osQueueWorkItem(pGpu,
-                                 _gpuLogOobXidMessageWorkItem,
-                                 (void *)(NvUPtr)workItemEpoch,
-                                 flags);
-        if (status != NV_OK)
-        {
-            NV_PRINTF(LEVEL_ERROR,
-                      "Failed to queue OOB XID %u logging work item: 0x%x\n",
-                      xid,
-                      status);
-            _gpuAbortOobXidQueueDrain(pQueue, pGpu->gpuId, workItemEpoch);
-        }
+    // Serialize with adapter initialization before state load. Avoid the
+    // global API lock for normal logging once the device is loaded.
+    flags.apiLock = gpuIsStateLoaded(pGpu) ? WORKITEM_FLAGS_API_LOCK_NOT_ACQUIRED :
+                                             WORKITEM_FLAGS_API_LOCK_READ_ONLY;
+    flags.bLockGpuGroupDevice = NV_TRUE;
+    flags.bRequiresGpu        = NV_TRUE;
+    flags.bDontFreeParams     = NV_TRUE;
+
+    status = osQueueWorkItem(pGpu, _gpuLogOobXidMessageWorkItem,
+                             (void *)(NvUPtr)workItemEpoch, flags);
+    if (status != NV_OK)
+    {
+        _gpuAbortOobXidQueueDrain(pQueue, pGpu->gpuId, workItemEpoch);
+        NV_PRINTF(LEVEL_ERROR, "Failed to queue OOB XID work: 0x%x\n", status);
     }
 }
 
