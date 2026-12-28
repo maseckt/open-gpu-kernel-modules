@@ -8018,14 +8018,16 @@ _gpuIsOobXidQueueUnloaded
 /*!
  * @brief Clear remaining queued deferred OOB XID entries for a matching epoch.
  *
- * Invoked when the worker aborts draining due to GPU/GSP degradation or RPC
- * timeout so subsequent queued items do not chain back-to-back timeouts.
+ * Invoked on scheduling failure or when the worker aborts draining due to
+ * GPU/GSP degradation or RPC timeout.
  *
  * @param[in] pQueue         Per-GPU deferred OOB XID queue pointer
  * @param[in] gpuId          Expected GPU ID
  * @param[in] workItemEpoch  Expected queue epoch token
+ *
+ * @return Number of queued entries discarded by this call.
  */
-static void
+static NvU32
 _gpuAbortOobXidQueueDrain
 (
     GPU_OOB_XID_QUEUE *pQueue,
@@ -8033,19 +8035,23 @@ _gpuAbortOobXidQueueDrain
     NvU32              workItemEpoch
 )
 {
+    NvU32 discarded = 0U;
+
     if (pQueue->pLock == NULL)
     {
-        return;
+        return 0U;
     }
 
     portSyncSpinlockAcquire(pQueue->pLock);
     if ((pQueue->gpuId == gpuId) && (pQueue->epoch == workItemEpoch))
     {
+        discarded = pQueue->count;
         pQueue->head = 0U;
         pQueue->count = 0U;
         pQueue->bWorkItemPending = NV_FALSE;
     }
     portSyncSpinlockRelease(pQueue->pLock);
+    return discarded;
 }
 
 /*!
@@ -8409,8 +8415,9 @@ _gpuScheduleOobXidDrain
                              (void *)(NvUPtr)workItemEpoch, flags);
     if (status != NV_OK)
     {
-        _gpuAbortOobXidQueueDrain(pQueue, pGpu->gpuId, workItemEpoch);
-        NV_PRINTF(LEVEL_ERROR, "Failed to queue OOB XID work: 0x%x\n", status);
+        NvU32 discarded = _gpuAbortOobXidQueueDrain(pQueue, pGpu->gpuId, workItemEpoch);
+        NV_PRINTF(LEVEL_ERROR, "Failed to queue OOB XID work: 0x%x; discarded %u queued entries\n",
+                  status, discarded);
     }
 }
 

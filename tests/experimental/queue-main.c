@@ -1,3 +1,12 @@
+static void burst(OBJGPU *g){
+    for(unsigned i=0;i<9;i++)_gpuDeferOobXidMessage(g,40+i,"burst",5);
+}
+static void reload(OBJGPU *g){
+    _gpuOobXidQueueUnload(g);
+    _gpuOobXidQueueLoad(g);
+    submitError=0;
+    _gpuDeferOobXidMessage(g,109,"new",3);
+}
 int main(void){
     OBJGPU *g=devices;
     GPU_OOB_XID_QUEUE *q=s_gpuOobXidQueues;
@@ -38,9 +47,20 @@ int main(void){
         for(unsigned i=0;i<8;i++)assert(order[i]==20+i);
         sent=0;
     }
+    assert(overflows==6);
     submitError=1;
     _gpuDeferOobXidMessage(g,13,msg,1);
     assert(!q->bWorkItemPending && !q->count);
+    assert(submitFailures==1 && submitDrops==1);
+    duringSubmit=burst;
+    _gpuDeferOobXidMessage(g,13,msg,1);
+    assert(!q->count && !q->bWorkItemPending && overflows==8);
+    assert(submitFailures==2 && submitDrops==9);
+    duringSubmit=reload;
+    _gpuDeferOobXidMessage(g,31,msg,1);
+    assert(submitFailures==3 && submitDrops==9 && q->count==1 && q->bWorkItemPending);
+    _gpuLogOobXidMessageWorkItem(0,ticket);
+    assert(sent==1 && order[0]==109 && !q->count && !q->bWorkItemPending);
     submitError=0;
     for(failure=1;failure<=5;failure++){
         sent=0;
@@ -75,7 +95,12 @@ int main(void){
     submitError=1;
     _gpuLogOobXidMessageWorkItem(0,ticket);
     assert(sent==8 && scheduled==2 && !q->bWorkItemPending && !q->count);
+    assert(submitFailures==4 && submitDrops==10);
     submitError=0;
+    _gpuDeferOobXidMessage(g,31,msg,1);
+    _gpuLogOobXidMessageWorkItem(0,ticket);
+    assert(sent==9 && order[8]==31 && !q->bWorkItemPending && !q->count);
+    puts("Submission drops: single=1 burst=8 stale=0 handoff=1; recovery OK");
     _gpuOobXidQueueDestruct(g);
     assert(!q->pLock);
     _gpuOobXidQueueDestruct(g);

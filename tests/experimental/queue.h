@@ -40,7 +40,19 @@ static void _gpuDeferOobXidMessage(OBJGPU *,NvU32,const char *,NvU32);
 static void *ticket;
 #define NV_MIN(a,b) ((a)<(b)?(a):(b))
 #define NV_ASSERT_OR_RETURN(expr,e) do{if(!(expr))return (e);}while(0)
-#define NV_PRINTF(...) ((void)0)
+#include <stdio.h>
+#define LEVEL_WARNING 1
+#define LEVEL_ERROR 2
+static unsigned overflows,submitFailures,submitDrops;
+static void report(int level,const char *text){
+    if(level==LEVEL_WARNING){overflows++;return;}
+    assert(level==LEVEL_ERROR);
+    submitFailures++;
+    const char *count=strstr(text,"discarded ");
+    unsigned n;
+    if(count && sscanf(count,"discarded %u",&n)==1)submitDrops+=n;
+}
+#define NV_PRINTF(l,...) do{char text[192];snprintf(text,sizeof text,__VA_ARGS__);report(l,text);}while(0)
 #define gpuGetInstance(g) ((g)->instance)
 #define gpumgrGetGpu(i) (&devices[i])
 #define portSyncSpinlockCreate(...) (failAlloc?NULL:calloc(1,sizeof(int)))
@@ -68,7 +80,15 @@ static int _gpuSendOobXidRpc(OBJGPU *g,NV2080_CTRL_INTERNAL_LOG_OOB_XID_PARAMS *
     if(refill){--refill;_gpuDeferOobXidMessage(g,x->xid+1,"next",4);}
     return failure;
 }
+static void (*duringSubmit)(OBJGPU *);
 static int osQueueWorkItem(OBJGPU *g,void(*fn)(NvU32,void*),void *arg,OsQueueWorkItemFlags flags){
     assert(flags.bLockGpuGroupDevice && flags.bRequiresGpu && flags.bDontFreeParams);
-    ticket=arg;scheduled++;return submitError;
+    ticket=arg;scheduled++;
+    int rc=submitError;
+    if(duringSubmit){
+        void (*hook)(OBJGPU *)=duringSubmit;
+        duringSubmit=NULL;
+        hook(g);
+    }
+    return rc;
 }
