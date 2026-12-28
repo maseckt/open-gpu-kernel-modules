@@ -55,10 +55,22 @@ int main(void){
 ''','1711: 8 descriptor cases')
 
 def recovery():
-    pci = function((tree/'kernel-open/nvidia/nv-pci.c').read_text(),'\nnv_pci_error_detected\n')
+    pci_src = (tree/'kernel-open/nvidia/nv-pci.c').read_text()
+    pci = function(pci_src,'static pci_ers_result_t\nnv_pci_error_detected\n')
+    slot = function(pci_src,'static pci_ers_result_t\nnv_pci_slot_reset\n')
+    tdisp = section(pci_src,'#define NV_TDISP_AER_DVSEC0_OFFSET','\n\n')
+    tdisp += '\nstatic NvBool ' + function(pci_src,'\nnv_pci_read_tdisp_tdi_state\n')
+    tdisp += function(pci_src,'static void\nnv_pci_report_tdisp_error\n')
+    linux = (tree/'kernel-open/nvidia/nv.c').read_text()
+    top = function(linux,'irqreturn_t\nnvidia_isr(\n')
+    intr = (rm/'arch/nvalloc/unix/src/unix_intr.c').read_text()
+    toggle = function(intr,'NvBool osLockShouldToggleInterrupts(')
+    common = function(linux,'static irqreturn_t\nnvidia_isr_common_bh(\n    void *data\n)\n{')
+    state = function((tree/'kernel-open/common/inc/nv-linux.h').read_text(),
+                     'static inline NV_STATUS nv_check_gpu_state(')
     nv = (tree/'kernel-open/common/inc/nv.h').read_text()
     inaccessible = section(nv,'#define NV_IS_DEVICE_INACCESSIBLE(nv)','\n\n')
-    bh = function((rm/'arch/nvalloc/unix/src/unix_intr.c').read_text(),'static void RmIsrBottomHalf(\n    nv_state_t *pNv\n)\n{')
+    bh = function(intr,'static void RmIsrBottomHalf(\n    nv_state_t *pNv\n)\n{')
     # Replace hardware service only; keep the two actual unlock branches.
     bh = bh[:bh.index('    {\n        threadStateInitISR')] + '''
     serviced++;
@@ -67,24 +79,64 @@ def recovery():
     host(r'''
 #include <stddef.h>
 #include <assert.h>
-typedef int NvU32,NvU8,PORT_MEM_ALLOCATOR,Intr,OS_THREAD_HANDLE,OBJGPU,nv_pci_channel_state_t;
+typedef unsigned NvU32,u32;
+typedef int NvU8,PORT_MEM_ALLOCATOR,Intr,OS_THREAD_HANDLE,nv_pci_channel_state_t;
+typedef unsigned short NvU16;
+typedef unsigned long long NvU64;
+typedef struct GPU {int (*getProperty)(struct GPU*,int);} OBJGPU;
+typedef int NvBool,NV_STATUS,pci_ers_result_t,irqreturn_t,nvidia_stack_t;
+enum { NV_FALSE=0,NV_TRUE=1,NV_OK=0,NV_ERR_GPU_IS_LOST=1,IRQ_HANDLED=1,
+       NV_DEV_STACK_ISR_BH=0,PCI_VENDOR_ID=0,PCIBIOS_SUCCESSFUL=0 };
 enum {pci_channel_io_normal,pci_channel_io_frozen,pci_channel_io_perm_failure};
 enum {PCI_ERS_RESULT_DISCONNECT,PCI_ERS_RESULT_CAN_RECOVER,PCI_ERS_RESULT_NEED_RESET};
 enum {NV_FLAG_IN_SURPRISE_REMOVAL=1,NV_FLAG_IN_PCIE_ERROR_RECOVERY=2,
 TLS_ISR_ALLOCATOR_SIZE=8, GPU_LOCK_FLAGS_SKIP_DEFERRED_WORK=8,GPUS_LOCK_FLAGS_NONE=0};
 typedef struct {int flags;} nv_state_t;
-struct pci_dev {int error_state;};
-typedef struct {struct pci_dev *pci_dev;nv_state_t nv;} nv_linux_state_t;
+struct pci_dev {int error_state,bus,devfn;unsigned vendor,device;};
+typedef struct {int irq,total,unhandled;NvU64 last_unhandled;} IrqCount;
+typedef struct {
+    nv_state_t nv;
+    struct pci_dev *pci_dev;
+    int tdisp_aer_reported;
+    nvidia_stack_t *sp[1];
+    IrqCount *irq_count;
+    int current_num_irq_tracked,num_intr;
+} nv_linux_state_t;
 static nv_linux_state_t dev;
-#define pci_get_drvdata(p) (&dev)
+static nv_linux_state_t *driver=&dev;
+#define pci_get_drvdata(p) driver
 #define NV_STATE_PTR(p) (&(p)->nv)
 #define READ_ONCE(v) (v)
 #define NV_DEV_PRINTF(...) ((void)0)
-#define os_tdisp_enabled 0
-#define atomic_cmpxchg(...) 0
-#define nv_pci_report_tdisp_error(...) ((void)0)
-''' + inaccessible + '\nstatic int ' + pci + r'''
-static int change,serviced,owned,unlocked,tls,mem,gpu,flags;
+static int os_tdisp_enabled,reads,reports,readError,idError,saveError,sequence;
+static unsigned dvsec,identity;
+static int exchange(int *p,int expected,int desired){
+    int old=*p;if(old==expected)*p=desired;return old;
+}
+#define cmpxchg exchange
+#define atomic_cmpxchg exchange
+static int pci_read_config_dword(struct pci_dev *p,unsigned reg,unsigned *v){
+    assert(reg==0xaf8 && (dev.nv.flags&NV_FLAG_IN_PCIE_ERROR_RECOVERY));
+    reads++;*v=dvsec;return readError;
+}
+static void nv_pci_report_error(struct pci_dev *p,unsigned xid,const char *fmt,...){
+    assert(xid==79);reports++;
+}
+static int pci_bus_read_config_dword(int bus,int devfn,int reg,unsigned *v){
+    assert(reg==PCI_VENDOR_ID && sequence==0);sequence=1;*v=identity;return idError;
+}
+static void pci_restore_state(struct pci_dev *p){assert(sequence==1);sequence=2;}
+static void pci_clear_master(struct pci_dev *p){assert(sequence==2);sequence=3;}
+static int pci_save_state(struct pci_dev *p){assert(sequence==3);sequence=4;return saveError;}
+''' + inaccessible + '\n' + state + tdisp + pci + slot + r'''
+static int change,serviced,owned,unlocked,tls,mem,flags;
+static int pm,loaded,dce,hardware;
+static int property(OBJGPU *g,int key){return pm;}
+static OBJGPU gpu={property};
+#define NV_GET_NV_STATE(g) (&dev.nv)
+#define IS_DCE_CLIENT(g) dce
+#define PDB_PROP_GPU_IN_PM_CODEPATH 1
+#define gpuIsStateLoaded(g) loaded
 #define NV_GET_NV_PRIV_PGPU(p) (&gpu)
 #define portMemAllocatorCreateOnExistingBlock(...) (mem++,&mem)
 #define portMemAllocatorRelease(p) (mem--)
@@ -95,8 +147,40 @@ static int change,serviced,owned,unlocked,tls,mem,gpu,flags;
 #define rmDeviceGpuLocksRelease(p,f,m) do{assert(owned && tls && mem);unlocked++;flags=f;}while(0)
 #define rmDeviceGpuLocksReleaseAndThreadStateFreeDeferredIntHandlerOptimized rmDeviceGpuLocksRelease
 ''' + bh + r'''
+#define NV_GET_NVL_FROM_NV_STATE(nv) (&dev)
+#define nv_printf(...) ((void)0)
+#define rm_isr_bh(sp,nv) RmIsrBottomHalf(nv)
+enum { IRQ_NONE=0,IRQ_WAKE_THREAD=2,NV_FLAG_USES_MSI=4,NV_FLAG_USES_MSIX=8,
+       RM_UNHANDLED_TIMEOUT_US=1,RM_THRESHOLD_TOTAL_IRQ_COUNT=10,
+       RM_THRESHOLD_UNAHNDLED_IRQ_COUNT=5 };
+#define NV_UVM_ENABLE 1
+#define IRQ_RETVAL(x) (!!(x))
+#define os_get_system_time(s,u) do{*(s)=0;*(u)=0;}while(0)
+#define rm_gpu_handle_mmu_faults(s,n,c) (hardware++)
+#define nv_uvm_event_interrupt(uuid) (hardware++,NV_OK)
+#define rm_isr(s,n,w) (hardware++,*(w)=1,NV_TRUE)
+#define nv_kthread_q_schedule_q_item(...) assert(0)
+''' + common + toggle + top + r'''
 int main(void){
- struct pci_dev p;dev.pci_dev=&p;
+ struct pci_dev p={.vendor=0x10de,.device=0x1234};dev.pci_dev=&p;
+ for(int old=0;old<4;old++)for(int mode=0;mode<3;mode++){
+    dev.nv.flags=old|(mode==1?NV_FLAG_USES_MSI:mode==2?NV_FLAG_USES_MSIX:0);
+    hardware=0;
+    assert(nvidia_isr(1,&dev)==(old?IRQ_NONE:IRQ_WAKE_THREAD));
+    assert(hardware==(old?0:3));
+    if(!old){
+        p.error_state=pci_channel_io_frozen;
+        assert(nv_pci_error_detected(&p,pci_channel_io_frozen)==PCI_ERS_RESULT_NEED_RESET);
+        serviced=owned=unlocked=0;flags=-1;
+        assert(nvidia_isr_common_bh(&dev.nv)==IRQ_HANDLED);
+        assert(!serviced && unlocked==1 && flags==8 && !tls && !mem);
+    }
+ }
+ for(int old=0;old<4;old++)for(pm=0;pm<2;pm++)
+ for(loaded=0;loaded<2;loaded++)for(dce=0;dce<2;dce++){
+    dev.nv.flags=old;
+    assert(osLockShouldToggleInterrupts(&gpu)==(!old && (dce||(!pm&&loaded))));
+ }
  for(int state=0;state<3;state++)for(int cur=0;cur<3;cur++)for(int old=0;old<4;old++){
     p.error_state=cur;dev.nv.flags=old;
     int result=nv_pci_error_detected(&p,state);
@@ -106,11 +190,45 @@ int main(void){
  }
  for(int old=0;old<4;old++)for(change=0;change<4;change++){
     dev.nv.flags=old;serviced=unlocked=owned=0;flags=-1;
-    RmIsrBottomHalf(&dev.nv);
+    assert(nvidia_isr_common_bh(&dev.nv)==IRQ_HANDLED);
     assert(serviced==!old && unlocked==1 && !tls && !mem && flags==((old||change)?8:0));
  }
+ for(int i=0;i<2;i++){
+    driver=i?&dev:NULL;dev.pci_dev=NULL;dev.nv.flags=0;
+    assert(nv_pci_error_detected(&p,pci_channel_io_frozen)==PCI_ERS_RESULT_DISCONNECT);
+    assert(nv_pci_slot_reset(&p)==PCI_ERS_RESULT_DISCONNECT);
+    assert(!sequence && !dev.nv.flags);
+ }
+ dev.pci_dev=&p;
+ p.error_state=pci_channel_io_normal;
+ assert(nv_pci_error_detected(&p,pci_channel_io_normal)==PCI_ERS_RESULT_CAN_RECOVER);
+ assert(nv_pci_error_detected(&p,pci_channel_io_perm_failure)==PCI_ERS_RESULT_DISCONNECT);
+ assert(nv_check_gpu_state(&dev.nv)==NV_OK);
+ for(int enabled=0;enabled<2;enabled++)for(int i=0;i<6;i++){
+    os_tdisp_enabled=enabled;dev.tdisp_aer_reported=reads=reports=dev.nv.flags=0;
+    p.error_state=pci_channel_io_frozen;
+    dvsec=i<4?((unsigned)i<<30):i==4?0xffffffffU:0xc0000000U;
+    readError=i==5;
+    for(int repeat=0;repeat<2;repeat++)
+        assert(nv_pci_error_detected(&p,pci_channel_io_frozen)==PCI_ERS_RESULT_NEED_RESET);
+    assert(reads==enabled && reports==(enabled && i==3));
+    assert(nv_check_gpu_state(&dev.nv)==NV_ERR_GPU_IS_LOST);
+ }
+ os_tdisp_enabled=0;
+ for(int cur=0;cur<3;cur++)for(int i=0;i<5;i++){
+    sequence=dev.nv.flags=0;p.error_state=pci_channel_io_frozen;
+    assert(nv_pci_error_detected(&p,pci_channel_io_frozen)==PCI_ERS_RESULT_NEED_RESET);
+    p.error_state=cur;idError=i==1;saveError=i==4;
+    identity=i==2?0xffffffffU:i==3?0x123510deU:0x123410deU;
+    assert(nv_pci_slot_reset(&p)==PCI_ERS_RESULT_DISCONNECT);
+    assert(sequence==((i==0||i==4)?4:1));
+    assert(p.error_state==(cur==pci_channel_io_perm_failure?cur:pci_channel_io_normal));
+    assert(nv_check_gpu_state(&dev.nv)==NV_ERR_GPU_IS_LOST);
+    assert(nv_pci_error_detected(&p,pci_channel_io_perm_failure)==PCI_ERS_RESULT_DISCONNECT);
+    assert(nv_check_gpu_state(&dev.nv)==NV_ERR_GPU_IS_LOST);
+ }
 }
-''','1647: 36 AER + 16 bottom-half cases')
+''','1647: 12 ISR, 32 interrupt toggles, 36 AER, 16 bottom-half, 2 detached, 1 nonfatal, 12 TDISP, 15 slot reset cases')
 
 def queue():
     src=(rm/'src/kernel/gpu/gpu.c').read_text()
