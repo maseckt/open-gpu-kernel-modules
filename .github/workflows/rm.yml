@@ -38,6 +38,8 @@ jobs:
         run: python3 tests/rm/test-guards.py .
       - name: DMA registration and split rollback
         run: python3 tests/rm/test-split.py .
+      - name: Explicit and implicit unmap flags
+        run: python3 tests/rm/test-flags.py .
       - name: GVAS pre-walk failures
         run: python3 tests/rm/test-vas.py .
       - name: Alignment, metadata and retention
