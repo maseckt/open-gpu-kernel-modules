@@ -1,5 +1,7 @@
 # NVIDIA Open GPU Kernel Modules · 620.85.02-7
 
+[![RM checks on patched-620.85.02](https://github.com/maseckt/open-gpu-kernel-modules/actions/workflows/rm.yml/badge.svg?branch=patched-620.85.02)](https://github.com/maseckt/open-gpu-kernel-modules/actions/workflows/rm.yml)
+
 **Experimental community fork** of [NVIDIA's 620.85.02 release](https://github.com/NVIDIA/open-gpu-kernel-modules/tree/620.85.02).
 This branch integrates changes from 11 upstream pull requests and adds
 error handling for GPU memory unmaps, channel cleanup and firmware replies.
