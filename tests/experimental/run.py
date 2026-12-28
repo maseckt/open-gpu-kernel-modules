@@ -393,6 +393,29 @@ int main(void){
     assert f.count('if (!(flags & GPU_LOCK_FLAGS_SKIP_DEFERRED_WORK))')==2
 
 
+def fence_retirement():
+    f=(drm/'nvidia-drm-fence.c').read_text()
+    parts=[
+        'static void nv_drm_pinned_fence_release(',
+        'static inline void\n__nv_drm_prime_fence_signal(',
+        'static void nv_drm_gem_prime_force_fence_signal(',
+        'static void nv_drm_gem_prime_fence_event\n',
+        'static void __nv_drm_prime_fence_context_destroy(',
+        'static struct dma_fence *__nv_drm_prime_fence_context_create_fence(',
+        'static inline NvU64\n__nv_drm_get_semsurf_fence_seqno(',
+        'static void\n__nv_drm_semsurf_force_complete_pending(',
+        'static void\n__nv_drm_semsurf_ctx_add_pending(',
+        'static struct dma_fence *__nv_drm_semsurf_fence_ctx_create_fence(',
+    ]
+    code='\n'.join(function(f,marker) for marker in parts)
+    fixture=(fixtures/'fence-retirement.c').read_text()
+    for modern in (False,True):
+        config=('#define NV_DRM_FENCE_DETACHES_ON_SIGNAL\n'
+                '#define NV_DMA_FENCE_OPS_HAS_USE_64BIT_SEQNO\n') if modern else ''
+        host(config+fixture.replace('/* DRIVER_FUNCTIONS */',code),
+             f'1597: pending lists, external refs and delayed free, detach={modern}')
+
+
 def semsurf():
     f=(drm/'nvidia-drm-fence.c').read_text()
     release=function(f,'static void nv_drm_pinned_fence_release(')
@@ -463,3 +486,4 @@ if __name__ == '__main__':
     fences()
     prime()
     semsurf()
+    fence_retirement()
