@@ -48,6 +48,8 @@ jobs:
         run: python3 tests/rm/test-gsp.py src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c
       - name: Experimental DRM, NVKMS, PCIe and GSP regressions
         run: python3 tests/experimental/run.py
+      - name: Selected kakra series regressions
+        run: python3 tests/kakra/run.py
       - name: Replay against requested NVIDIA release
         if: github.event_name == 'workflow_dispatch' && inputs.nvidia_tag != ''
         env:

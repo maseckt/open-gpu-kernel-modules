@@ -2,6 +2,29 @@
 
 [Overview](README.md) · [Test coverage](TESTING.md) · [Release history](CHANGELOG.md)
 
+## Selected fixes from kakra's 620.85.02 series
+
+This branch starts at `experimental` revision 12 (`b4276114`). The following
+patch numbers refer to the [pinned export by kakra](https://github.com/kakra/ogkm-experimental/tree/c507de9952313bd4a9220337251f4d6b431beb0b/patches/620.85.02)
+([driver snapshot](https://github.com/kakra/open-gpu-kernel-modules/tree/4d60f3cbe707e5862213ffe4af8466c44d7c01d6)).
+The export credits [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
+as the source or intermediate series. Author names below follow the exported
+patch headers. All eight also credit Claude Opus 5.5 as co-author.
+
+| Export | Author | Change and local differences |
+| --- | --- | --- |
+| 0035 | Tom Englund | Preserve caller-owned ranges when static BAR1 reference acquisition fails. |
+| 0036 | Tom Englund | Create physical maps on demand and retire empty maps on error or last unmap. |
+| 0100 | lain, [NVIDIA #1426](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1426) | Start with an empty result and acquire the reuse reference after range allocation. Keep the existing error reporting at both call sites. |
+| 0159 | Tom Englund | Preserve another semaphore waiter's auto-update when registration fails. |
+| 0161 | Tom Englund | Clear the NISO surface being released, including when freeing the semaphore before the notifier. |
+| 0176 | Tom Englund, [NVIDIA #1678](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1678) | Propagate the CE fault method buffer size query status. |
+| 0182 | Tom Englund, [NVIDIA #1648](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1648) | Report failure if the main layer is missing during idle. |
+| 0183 | Tom Englund, [NVIDIA #1632](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1632) | Normalize the IRQ mask before conversion to `NvBool`. The comment is independent of the kernel's mask position. |
+
+These are source changes under evaluation. No new VRAM reserves, allocation
+backoff, mapping recovery policy or scanout fallback are enabled here.
+
 ## Revision 11
 
 - [#1278](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1278)

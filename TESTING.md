@@ -1,5 +1,19 @@
 # Host regression tests
 
+Run `python3 tests/kakra/run.py` for the [selected kakra series changes](PATCHES.md#selected-fixes-from-kakras-6208502-series).
+The runner compiles code extracted from the current checkout with GCC and
+Clang under ASan and UBSan. It checks:
+
+- Static BAR1 ownership and the complete reuse map/unmap routines with
+  allocator faults, shared references, two contexts and untracked ranges.
+- Semaphore registration on a selected node, including duplicate updates,
+  duplicate handles and failed listener allocation.
+- Repeated NISO teardown, cached and failed CE queries, missing and present
+  display channels, and both IRQ macros with masks at two bit positions.
+
+The containers, HAL, locks and kernel services are host substitutes. These
+checks do not measure interrupt latency, allocator churn or GPU behavior.
+
 On `experimental`, also run `python3 tests/experimental/run.py` from the
 repository root. This runs the NVKMS tests and compiles extracted driver
 code with GCC and Clang under ASan and UBSan. It checks descriptor cleanup,
