@@ -33,6 +33,7 @@
 #include "mem_mgr/pool_alloc.h"
 #if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
 #include "nvport/atomic.h"
+#include "os/os.h"
 #endif
 #include "mem_mgr/vaspace.h"
 #include "gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.h"
@@ -291,8 +292,10 @@ err:
             // change this total after the failed allocation.
             NvU64 freeBytes = 0;
             pmaGetFreeMemory(pMemReserveInfo->pPma, &freeBytes);
-            NV_PRINTF(LEVEL_WARNING, "PMA contiguous reserve: chunk=%llu bytes requested=%llu chunks completed=%llu freeBytes=%llu flags=%x\n",
-                      pageSize, numPages, i, freeBytes, (NvU32)allocOptions.flags);
+            OS_THREAD_HANDLE tid = 0;
+            (void)osGetCurrentThread(&tid);
+            NV_PRINTF(LEVEL_WARNING, "PMA contiguous reserve: chunk=%llu bytes requested=%llu chunks completed=%llu freeBytes=%llu flags=%x tid=%llu\n",
+                      pageSize, numPages, i, freeBytes, (NvU32)allocOptions.flags, tid);
         }
     }
 #endif

@@ -182,6 +182,35 @@ dmaAllocMap_IMPL
             NODE *pExisting = NULL;
             NvBool hit = btreeSearch(requestedVa, &pExisting,
                                      pVirtualMemory->pDmaMappingList) == NV_OK;
+            CLI_DMA_MAPPING_INFO *old = hit ? pExisting->Data : NULL;
+            CALL_CONTEXT *pCall = resservGetTlsCallContext();
+            RsInterMapping *pMapping = NULL;
+            NvU32 rs = 0; // 0 unavailable, 1 no tree, 2 gap, 3 covering start, 4 exact
+            if (pCall && pCall->pResourceRef && pCall->pContextRef &&
+                pCall->pResourceRef == RES_GET_REF(pVirtualMemory))
+            {
+                RsInterMappingMap *tree = mapFind(&pCall->pResourceRef->interMappingContextMap,
+                                                  pCall->pContextRef->hResource);
+                rs = tree ? 2U : 1U;
+                if (tree)
+                {
+                    pMapping = mapFindLEQ(tree, requestedVa);
+                    if (pMapping && requestedVa >= pMapping->dmaOffset &&
+                        requestedVa - pMapping->dmaOffset < pMapping->size)
+                        rs = (pMapping->dmaOffset == requestedVa &&
+                              pMapping->size == pDmaMappingInfo->trace.originLength) ? 4U : 3U;
+                    else
+                        pMapping = NULL;
+                }
+            }
+            NV_PRINTF(LEVEL_WARNING, "DMA lineage: client=%x mapper=%x va=%llx new=%u src=%llx len=%llx old=%u oldSrc=%llx oldLen=%llx splits=%u unmaps=%u rs=%u sameRef=%u sameFlags=%u\n",
+                      RES_GET_CLIENT_HANDLE(pVirtualMemory), RES_GET_HANDLE(pVirtualMemory), requestedVa,
+                      pDmaMappingInfo->trace.serial, pDmaMappingInfo->trace.originOffset,
+                      pDmaMappingInfo->trace.originLength, old ? old->trace.serial : 0U,
+                      old ? old->trace.originOffset : 0ULL, old ? old->trace.originLength : 0ULL,
+                      old ? old->trace.splits : 0U, old ? old->trace.unmaps : 0U, rs,
+                      (NvU32)(pMapping && pMemory && pMapping->pMappableRef == RES_GET_REF(pMemory)),
+                      (NvU32)(old && old->Flags == pDmaMappingInfo->Flags && old->Flags2 == pDmaMappingInfo->Flags2));
             NV_PRINTF(LEVEL_WARNING, "DMA map rejected: client=%x mapper=%x vas=%u offset=%llx base=%llx status=%x device=%x memory=%x va=%llx sameMapperHit=%u dma=%llx-%llx\n",
                       RES_GET_CLIENT_HANDLE(pVirtualMemory), RES_GET_HANDLE(pVirtualMemory),
                       pVAS->vasUniqueId, pDmaMappingInfo->DmaOffset, baseVirtAddr, status,

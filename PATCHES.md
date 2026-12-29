@@ -20,17 +20,27 @@
 
 ## Memory diagnostics
 
-Revision 10 adds eight warning sites. Define `NV_RM_PRESSURE_TRACE=1`
-when compiling RM to enable them. Release builds normally suppress
+Revision 12 extends the eight RM warning sites introduced in revision 10
+to twelve. Add `-DNV_RM_PRESSURE_TRACE=1` to `EXTRA_CFLAGS` for RM.
+Pass `NV_KMS_PRESSURE_TRACE=1` to make for NVKMS and DRM diagnostics.
+Use a clean build for each configuration: tracing changes an internal
+DMA structure and adds a modeset helper. Release builds normally suppress
 `LEVEL_WARNING` in `nvDbg_PrintMsg`; the compile flag alone does not
 enable journal output. Use targeted `RmMsg` rules for the relevant sites.
-Keep output private: it may include virtual addresses and resource handles.
+Keep output private: it may include addresses, handles and process IDs.
 
-Each site reports its first 32 occurrences. Filtering happens after the
+RM reports at most 32 events per counter, with separate counters for
+unmap miss categories and selected PMA requests. Filtering happens after the
 counter advances. `freeBytes` samples total free memory before rollback;
 it cannot establish the largest available contiguous allocation.
 `sameMapperHit` tests the requested start address in one mapper's DMA
 tree. It cannot establish ownership of a conflicting GVAS entry.
+Direct FBMEM mappings omit origin metadata in this revision. A zero serial
+or length is inconclusive, and `rs=3` can include an exact match.
+`waits` counts calls to the scrubber, including an empty queue.
+NVKMS and DRM limit reports to 128 per stage or fallback category.
+`allocated=1` records fallback allocation before GEM handle creation.
+Thread IDs can help correlate events but do not identify transactions.
 Messages from concurrent requests may interleave.
 
 ## Experimental changes since 620.85.02-8

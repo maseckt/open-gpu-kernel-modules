@@ -155,6 +155,9 @@ int    nvkms_strcmp     (const char *s1,
                          const char *s2);
 void   nvkms_usleep     (NvU64 usec);
 NvU64  nvkms_get_usec   (void);
+#if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
+void nvkms_trace_alloc(NvU32 gpu, NvU32 stage, NvU64 bytes, NvU32 type, NvU32 status);
+#endif
 int    nvkms_copyin     (void *kptr,
                          NvU64 uaddr,
                          size_t n);

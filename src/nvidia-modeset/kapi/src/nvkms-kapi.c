@@ -744,6 +744,9 @@ NvBool nvKmsKapiAllocateSystemMemory(struct NvKmsKapiDevice *device,
                        NV01_MEMORY_SYSTEM,
                        &memAllocParams);
     if (ret != NVOS_STATUS_SUCCESS) {
+#if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
+        nvkms_trace_alloc(device->gpuId, 2, size, type, ret);
+#endif
         nvKmsKapiLogDeviceDebug(
                 device,
                 "nvRmApiAlloc failed with error code 0x%08x",
@@ -892,6 +895,9 @@ NvBool nvKmsKapiAllocateVideoMemory(struct NvKmsKapiDevice *device,
                        &memAllocParams);
 
     if (ret != NVOS_STATUS_SUCCESS) {
+#if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
+        nvkms_trace_alloc(device->gpuId, 3, size, type, ret);
+#endif
         nvKmsKapiLogDeviceDebug(
             device,
             "VidHeapControl failed with error code 0x%08x",
@@ -1615,6 +1621,9 @@ static struct NvKmsKapiMemory *AllocMemoryObjectAndHandle(
     memory = nvKmsKapiCalloc(1, sizeof(*memory));
 
     if (memory == NULL) {
+#if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
+        nvkms_trace_alloc(device->gpuId, 0, 0, 0, 0);
+#endif
         nvKmsKapiLogDebug(
             "Failed to allocate memory for NVKMS memory object on "
             "NvKmsKapiDevice 0x%p",
@@ -1627,6 +1636,9 @@ static struct NvKmsKapiMemory *AllocMemoryObjectAndHandle(
     *handleOut = nvKmsKapiGenerateRmHandle(device);
 
     if (*handleOut == 0x0) {
+#if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
+        nvkms_trace_alloc(device->gpuId, 1, 0, 0, 0);
+#endif
         nvKmsKapiLogDeviceDebug(
             device,
             "Failed to allocate RM handle for memory");

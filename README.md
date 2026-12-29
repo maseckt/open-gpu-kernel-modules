@@ -1,4 +1,4 @@
-# NVIDIA Open GPU Kernel Modules · 620.85.02-11 experimental
+# NVIDIA Open GPU Kernel Modules · 620.85.02-12 experimental
 
 [![RM checks on experimental](https://github.com/maseckt/open-gpu-kernel-modules/actions/workflows/rm.yml/badge.svg?branch=experimental)](https://github.com/maseckt/open-gpu-kernel-modules/actions/workflows/rm.yml)
 
@@ -11,10 +11,11 @@ error handling for GPU memory unmaps, channel cleanup and firmware replies.
 
 [Patch guide](PATCHES.md) · [Run the tests](TESTING.md) · [Changelog](CHANGELOG.md)
 
+Revision 12 extends [optional memory diagnostics](PATCHES.md#memory-diagnostics)
+across RM, NVKMS and DRM. Tracing is disabled by default.
 Revision 11 changes [system memory cleanup and display fence preparation](PATCHES.md#revision-11).
 It requires `drm_atomic_helper_unprepare_planes` in the target kernel.
-Revision 10 introduced [optional memory diagnostics](PATCHES.md#memory-diagnostics).
-They are disabled by default. Trace output can contain addresses and handles.
+Trace output can contain addresses, handles and process identifiers.
 
 | Reference | Contents |
 | --- | --- |
@@ -34,7 +35,7 @@ for a specific GPU fault has been established.
 unload. The GSP queue drops reports at capacity. PCIe recovery and teardown
 still need hardware validation. See [the changes since -7](CHANGELOG.md).
 
-The `-11` suffix identifies this fork's revision. Use the **620.85.02**
+The `-12` suffix identifies this fork's revision. Use the **620.85.02**
 user-space driver and GSP firmware. The changes are already in the source;
 applying the linked PRs again would duplicate them.
 

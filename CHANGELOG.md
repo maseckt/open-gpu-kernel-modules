@@ -1,6 +1,14 @@
 # Changelog
 
-## 620.85.02-11 (experimental)
+## 620.85.02-12 (experimental)
+
+- Extend opt-in diagnostics for DMA mapping conflicts, ResServ unmap
+  failures, PMA searches and display memory allocation failures.
+- Keep allocation, eviction, unmap and display fallback policies unchanged.
+- Direct framebuffer mappings lack origin metadata in this revision.
+  See [diagnostic limitations](PATCHES.md#memory-diagnostics).
+
+## 620.85.02-11
 
 - Release acquired system page groups directly if allocation fails before
   accounting and page attribute changes.

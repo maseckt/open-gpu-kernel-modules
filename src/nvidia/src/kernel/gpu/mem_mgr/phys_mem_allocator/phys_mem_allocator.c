@@ -35,6 +35,9 @@
 #include "gpu/mem_mgr/mem_scrub.h"
 #include "utils/nvprintf.h"
 #include "utils/nvassert.h"
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+#include "os/os.h"
+#endif
 
 #if !defined(SRT_BUILD)
 #define PMA_DEBUG 1
@@ -592,6 +595,33 @@ pmaRegisterRegion
     return status;
 }
 
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+typedef struct PMA_TRACE_SEARCH
+{
+    NvU64 freeFrames, protectedFrames;
+    NvU32 passes, scans, evicts, waits, region, lastPassScans;
+    NV_STATUS prediction, scan, eviction, scrub;
+} PMA_TRACE_SEARCH;
+
+static void
+_pmaTraceFailure(const PMA_TRACE_SEARCH *t, NV_STATUS status, NvU32 flags,
+                 NvU64 count, NvU64 page, NvU64 alignment, NvU32 exitPath)
+{
+    static PORT_ATOMIC NvU32 reports[2];
+    NvU32 pool = (flags == 0xc2U && count == 64 && page == 65536);
+    if (status != NV_OK && (flags & PMA_ALLOCATE_CONTIGUOUS) &&
+        portAtomicIncrementU32(&reports[pool]) <= 32U)
+    {
+        OS_THREAD_HANDLE tid = 0;
+        (void)osGetCurrentThread(&tid);
+        NV_PRINTF(LEVEL_WARNING, "PMA search: tid=%llu exit=%u status=%x flags=%x count=%llu page=%llu align=%llu passes=%u freeFrames=%llu protected=%llu predict=%x scans=%u finalScans=%u lastRegion=%u scan=%x evicts=%u eviction=%x waits=%u scrub=%x\n",
+                  tid, exitPath, status, flags, count, page, alignment, t->passes,
+                  t->freeFrames, t->protectedFrames, t->prediction, t->scans,
+                  t->lastPassScans, t->region, t->scan, t->evicts, t->eviction, t->waits, t->scrub);
+    }
+}
+#endif
+
 NV_STATUS
 pmaAllocatePages
 (
@@ -633,6 +663,9 @@ pmaAllocatePages
     //
     NvBool tryEvict = NV_TRUE;
     NvBool tryAlloc = NV_TRUE;
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+    PMA_TRACE_SEARCH trace = {0};
+#endif
 
     if (pPma == NULL || pPages == NULL || allocationCount == 0
         || (pageSize != _PMA_64KB && pageSize != _PMA_128KB && pageSize != _PMA_2MB && pageSize != _PMA_512MB)
@@ -819,6 +852,13 @@ pmaAllocatePages_retry:
     NV_ASSERT(pmaStateCheck(pPma));
 
     prediction = _pmaPredictOutOfMemory(pPma, allocationCount, pageSize, allocationOptions);
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+    trace.passes++;
+    trace.lastPassScans = 0;
+    trace.freeFrames = pPma->pmaStats.numFreeFrames;
+    trace.protectedFrames = pPma->pmaStats.numFreeFramesProtected;
+    trace.prediction = prediction;
+#endif
     if (!tryEvict && (prediction == NV_ERR_NO_MEMORY))
     {
         NV_PRINTF(LEVEL_INFO, "Returning OOM from prediction path.\n");
@@ -887,6 +927,12 @@ pmaAllocatePages_retry:
         numPagesAllocatedThisTime = 0;
         status = (*useFunc)(pMap, addrBase, rangeStart, rangeEnd, numPagesLeftToAllocate,
             curPages, pageSize, alignment, localizedFlag, localizedUgpuNum, &numPagesAllocatedThisTime, !tryEvict, reverseFlag);
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        trace.scans++;
+        trace.lastPassScans++;
+        trace.region = regId;
+        trace.scan = status;
+#endif
 
         NV_ASSERT(numPagesAllocatedThisTime <= numPagesLeftToAllocate);
 
@@ -965,6 +1011,10 @@ pmaAllocatePages_retry:
                                       (evictEnd - addrBase) >> PMA_PAGE_SHIFT);
 
                 status = _pmaEvictContiguous(pPma, pMap, evictStart, evictEnd, prot);
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+                trace.evicts++;
+                trace.eviction = status;
+#endif
             }
             else
             {
@@ -1064,6 +1114,10 @@ pmaAllocatePages_retry:
 
         status = scrubCheckAndWaitForSize(pPma->pScrubObj, numPagesLeftToAllocate,
                                           pageSize, &pPmaScrubList, &count);
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        trace.waits++;
+        trace.scrub = status;
+#endif
 
         if (status == NV_OK)
         {
@@ -1108,6 +1162,9 @@ pmaAllocatePages_retry:
             portSyncMutexRelease(pPma->pAllocLock);
         }
         NV_PRINTF(LEVEL_INFO, "Returning OOM after waiting for scrubber\n");
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        _pmaTraceFailure(&trace, NV_ERR_NO_MEMORY, flags, allocationCount, pageSize, alignment, 2);
+#endif
         return NV_ERR_NO_MEMORY;
     }
 
@@ -1271,6 +1328,9 @@ normal_exit:
         portSyncRwLockReleaseRead(pPma->pScrubberValidLock);
         portSyncMutexRelease(pPma->pAllocLock);
     }
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+    _pmaTraceFailure(&trace, status, flags, allocationCount, pageSize, alignment, 1);
+#endif
     return status;
 
 scrub_fatal:
@@ -1287,6 +1347,9 @@ scrub_fatal:
     portAtomicSetSize(&pPma->scrubberValid, PMA_SCRUBBER_INVALID);
     portSyncRwLockReleaseRead(pPma->pScrubberValidLock);
     portSyncMutexRelease(pPma->pAllocLock);
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+    _pmaTraceFailure(&trace, status, flags, allocationCount, pageSize, alignment, 3);
+#endif
     return status;
 
 }

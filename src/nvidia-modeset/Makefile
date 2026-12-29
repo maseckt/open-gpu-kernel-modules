@@ -62,6 +62,9 @@ CFLAGS += -I $(SRC_COMMON)/displayport/inc/dptestutil
 CFLAGS += -I $(SRC_COMMON)/inc/displayport
 
 CFLAGS += -DNDEBUG
+ifeq ($(NV_KMS_PRESSURE_TRACE),1)
+  CFLAGS += -DNV_KMS_PRESSURE_TRACE=1
+endif
 CFLAGS += -D_LANGUAGE_C
 CFLAGS += -D__NO_CTYPE
 

@@ -32,6 +32,9 @@
 #include <drm/drm_prime.h>
 
 #include <linux/io.h>
+#if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
+#include <linux/sched.h>
+#endif
 #if defined(NV_BSD)
 #include <vm/vm_pageout.h>
 #endif
@@ -617,6 +620,9 @@ int nv_drm_gem_alloc_nvkms_memory_ioctl(struct drm_device *dev,
 {
     struct nv_drm_device *nv_dev = to_nv_device(dev);
     struct drm_nvidia_gem_alloc_nvkms_memory_params *p = data;
+#if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
+    bool first_failed, first_video;
+#endif
     struct nv_drm_gem_nvkms_memory *nv_nvkms_memory = NULL;
     struct NvKmsKapiMemory *pMemory;
     struct NvKmsKapiAllocateMemoryParams allocParams = { };
@@ -648,6 +654,10 @@ int nv_drm_gem_alloc_nvkms_memory_ioctl(struct drm_device *dev,
     allocParams.compressible = &p->compressible;
 
     pMemory = nvKms->allocateMemory(nv_dev->pDevice, &allocParams);
+#if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
+    first_failed = !pMemory;
+    first_video = allocParams.useVideoMemory;
+#endif
     if (pMemory == NULL && (p->flags & NV_GEM_ALLOC_NO_SCANOUT)) {
         NV_DRM_DEV_LOG_INFO(
                 nv_dev,
@@ -655,6 +665,18 @@ int nv_drm_gem_alloc_nvkms_memory_ioctl(struct drm_device *dev,
         allocParams.useVideoMemory = false;
         pMemory = nvKms->allocateMemory(nv_dev->pDevice, &allocParams);
     }
+#if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
+    if (first_failed) {
+        static atomic_t reports[2];
+        unsigned int fallback = !!(p->flags & NV_GEM_ALLOC_NO_SCANOUT);
+        if ((unsigned int)atomic_inc_return(&reports[fallback]) <= 128U)
+            NV_DRM_DEV_LOG_INFO(nv_dev,
+                "GEM allocation: tid=%d tgid=%d bytes=%llu type=%u layout=%u flags=%x video=%u fallback=%u allocated=%u",
+                current->pid, current->tgid, (unsigned long long)p->memory_size,
+                (unsigned int)allocParams.type, (unsigned int)allocParams.layout,
+                (unsigned int)p->flags, first_video, fallback, !!pMemory);
+    }
+#endif
 
     if (pMemory == NULL) {
         ret = -EINVAL;

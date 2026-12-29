@@ -22,6 +22,9 @@
  */
 
 #include "mem_mgr/virtual_mem.h"
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+#include "nvport/atomic.h"
+#endif
 #include "mem_mgr/vaspace.h"
 #include "gpu/mem_mgr/virt_mem_allocator.h"
 #include "virtualization/hypervisor/hypervisor.h"
@@ -1328,6 +1331,14 @@ virtmemMapTo_IMPL
         if (!pMemory->bRpcAlloc || gpuIsSplitVasManagementServerClientRmEnabled(pGpu))
         {
             pDmaMappingInfo->DmaOffset = *pDmaOffset; // in case this is 'in'
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+            {
+                static PORT_ATOMIC NvU32 serial;
+                pDmaMappingInfo->trace.serial = portAtomicIncrementU32(&serial);
+                pDmaMappingInfo->trace.originOffset = offset;
+                pDmaMappingInfo->trace.originLength = length;
+            }
+#endif
 
             // allocate mapping in VirtualMemory object
             status = dmaAllocMap(pGpu, pDma, pVas, pVirtualMemory, pSrcMemory, pDmaMappingInfo);
@@ -1589,6 +1600,18 @@ virtmemUnmapFrom_IMPL
 
     // Get DMA mapping info.
     pDmaMappingInfo = intermapGetDmaMapping(pVirtualMemory, dmaOffset);
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+    if (pDmaMappingInfo == NULL)
+    {
+        static PORT_ATOMIC NvU32 reports;
+        if (portAtomicIncrementU32(&reports) <= 32U)
+            NV_PRINTF(LEVEL_WARNING, "DMA unmap miss: client=%x mapper=%x offset=%llx size=%llx explicit=%u\n",
+                      RES_GET_CLIENT_HANDLE(pVirtualMemory), RES_GET_HANDLE(pVirtualMemory),
+                      dmaOffset, pParams->size, (NvU32)(pParams->pbRetained != NULL));
+    }
+    else
+        pDmaMappingInfo->trace.unmaps++;
+#endif
     NV_ASSERT_OR_RETURN(pDmaMappingInfo != NULL, NV_ERR_INVALID_OBJECT_HANDLE);
     NV_ASSERT_OR_RETURN(pDmaMappingInfo->pMemDesc != NULL, NV_ERR_INVALID_STATE);
     NvU64 unmapSize = pParams->size;
@@ -1666,6 +1689,10 @@ virtmemUnmapFrom_IMPL
             failed);
 
         pDmaMappingInfoLeft->DmaOffset                = pDmaMappingInfo->DmaOffset;
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        pDmaMappingInfoLeft->trace = pDmaMappingInfo->trace;
+        pDmaMappingInfoLeft->trace.splits++;
+#endif
         pDmaMappingInfoLeft->bP2P                     = pDmaMappingInfo->bP2P;
         pDmaMappingInfoLeft->addressTranslation       = pDmaMappingInfo->addressTranslation;
         pDmaMappingInfoLeft->mapPageSize              = pDmaMappingInfo->mapPageSize;
@@ -1686,6 +1713,10 @@ virtmemUnmapFrom_IMPL
             failed);
 
         pDmaMappingInfoRight->DmaOffset                = dmaOffset + unmapSize;
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        pDmaMappingInfoRight->trace = pDmaMappingInfo->trace;
+        pDmaMappingInfoRight->trace.splits++;
+#endif
         pDmaMappingInfoRight->bP2P                     = pDmaMappingInfo->bP2P;
         pDmaMappingInfoRight->addressTranslation       = pDmaMappingInfo->addressTranslation;
         pDmaMappingInfoRight->mapPageSize              = pDmaMappingInfo->mapPageSize;

@@ -2521,6 +2521,18 @@ done:
         bMappingReadded = NV_TRUE;
     }
 
+#if !RS_STANDALONE && defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+    if (status != NV_OK)
+    {
+        static PORT_ATOMIC NvU32 reports[3];
+        NvU32 mode = !pParams->pbRetained ? 0U : (bPartialUnmap ? 2U : 1U);
+        if (portAtomicIncrementU32(&reports[mode]) <= 32U)
+            NV_PRINTF(LEVEL_WARNING, "RS unmap result: client=%x mapper=%x device=%x mode=%u offset=%llx size=%llx status=%x retained=%u readded=%u\n",
+                      pParams->hClient, pParams->hMapper, pParams->hDevice, mode,
+                      pParams->dmaOffset, pParams->size, status,
+                      (NvU32)(pParams->pbRetained && *pParams->pbRetained), (NvU32)bMappingReadded);
+    }
+#endif
     if (!bMappingReadded)
     {
         if (pNewMappingLeft == NULL && pNewMappingRight == NULL)
@@ -2544,15 +2556,17 @@ done:
 // Distinguish an exact lookup miss from a sized request in a gap.
 #if !RS_STANDALONE && defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
 static void
-_traceUnmapMiss(RS_INTER_UNMAP_PARAMS *pParams)
+_traceUnmapMiss(RS_INTER_UNMAP_PARAMS *pParams, NvBool hasTree)
 {
-    static PORT_ATOMIC NvU32 reports;
-    if (pParams->pbRetained != NULL && portAtomicIncrementU32(&reports) <= 32U)
-        NV_PRINTF(LEVEL_WARNING, "RS unmap miss: client=%x mapper=%x offset=%llx size=%llx\n",
-                  pParams->hClient, pParams->hMapper, pParams->dmaOffset, pParams->size);
+    static PORT_ATOMIC NvU32 reports[4];
+    NvU32 bucket = (pParams->size ? 2U : 0U) + (hasTree ? 1U : 0U);
+    if (pParams->pbRetained != NULL && portAtomicIncrementU32(&reports[bucket]) <= 32U)
+        NV_PRINTF(LEVEL_WARNING, "RS unmap miss: client=%x mapper=%x device=%x offset=%llx size=%llx tree=%u\n",
+                  pParams->hClient, pParams->hMapper, pParams->hDevice, pParams->dmaOffset,
+                  pParams->size, (NvU32)hasTree);
 }
 #else
-#define _traceUnmapMiss(params) ((void)0)
+#define _traceUnmapMiss(params, tree) ((void)0)
 #endif
 
 static NV_STATUS
@@ -2577,7 +2591,7 @@ serverInterUnmapInternal
     {
         if (pInterMappings == NULL)
         {
-            _traceUnmapMiss(pParams);
+            _traceUnmapMiss(pParams, NV_FALSE);
             return NV_ERR_OBJECT_NOT_FOUND;
         }
 
@@ -2585,7 +2599,7 @@ serverInterUnmapInternal
 
         if (pMapping == NULL)
         {
-            _traceUnmapMiss(pParams);
+            _traceUnmapMiss(pParams, NV_TRUE);
             return NV_ERR_OBJECT_NOT_FOUND;
         }
 
@@ -2605,7 +2619,7 @@ serverInterUnmapInternal
 
         if (pInterMappings == NULL)
         {
-            _traceUnmapMiss(pParams);
+            _traceUnmapMiss(pParams, NV_FALSE);
             return NV_OK;
         }
 
@@ -2689,7 +2703,7 @@ serverInterUnmapInternal
         }
 #if !RS_STANDALONE && defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
         if (!bSelected)
-            _traceUnmapMiss(pParams);
+            _traceUnmapMiss(pParams, NV_TRUE);
 #endif
     }
 

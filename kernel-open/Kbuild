@@ -165,6 +165,9 @@ ccflags-y += -DNV_UVM_ENABLE
 ccflags-y += $(call cc-option,-Werror=undef,)
 ccflags-y += -DNV_SPECTRE_V2=$(NV_SPECTRE_V2)
 ccflags-y += -DNV_KERNEL_INTERFACE_LAYER
+ifeq ($(NV_KMS_PRESSURE_TRACE),1)
+  ccflags-y += -DNV_KMS_PRESSURE_TRACE=1
+endif
 
 #
 # Detect SGI UV systems and apply system-specific optimizations.

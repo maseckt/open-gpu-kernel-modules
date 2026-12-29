@@ -751,6 +751,16 @@ void nvkms_usleep(NvU64 usec)
     }
 }
 
+#if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
+void nvkms_trace_alloc(NvU32 gpu, NvU32 stage, NvU64 bytes, NvU32 type, NvU32 status)
+{
+    static atomic_t reports[4];
+    if (stage < ARRAY_SIZE(reports) && (unsigned int)atomic_inc_return(&reports[stage]) <= 128U)
+        pr_info("NVKMS allocation: gpu=%x tid=%d stage=%u bytes=%llu type=%u rm=%x\n",
+                gpu, current->pid, stage, (unsigned long long)bytes, type, status);
+}
+#endif
+
 NvU64 nvkms_get_usec(void)
 {
     return nv_ktime_get_raw_ns() / NSEC_PER_USEC;

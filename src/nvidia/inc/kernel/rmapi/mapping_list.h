@@ -65,6 +65,16 @@ struct _def_client_dma_mapping_info
     ADDRESS_TRANSLATION   addressTranslation;
     MEMORY_DESCRIPTOR    *pBar1P2PVirtMemDesc;              // The peer GPU mapped BAR1 region
     MEMORY_DESCRIPTOR    *pBar1P2PPhysMemDesc;              // The peer GPU vidmem sub region
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+    // Keep lineage on surviving fragments only. No external object references.
+    struct {
+        NvU64 originOffset;
+        NvU64 originLength;
+        NvU32 serial;
+        NvU32 splits;
+        NvU32 unmaps;
+    } trace;
+#endif
 };
 
 //
