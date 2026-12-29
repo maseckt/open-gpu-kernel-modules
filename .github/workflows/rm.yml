@@ -2,7 +2,7 @@ name: RM checks
 
 on:
   push:
-    branches: [patched-620.85.02, experimental]
+    branches: [patched-620.85.02, experimental, kakra-620]
   pull_request:
     branches: [patched-620.85.02, experimental]
   workflow_dispatch:
