@@ -26,6 +26,34 @@ patch headers. All nine also credit Claude Opus 5.5 as co-author.
 These are source changes under evaluation. No new VRAM reserves, allocation
 backoff, mapping recovery policy or scanout fallback are enabled here.
 
+### DMA lifecycle: diagnostic adaptation of 0151–0156
+
+The same kakra export credits veldenb via gulafaran for 0151–0153 and
+Kai Krakow (kakra) for 0154–0156. The headers credit Claude Fable 5.2
+on 0151 and Claude Opus 5.5 on 0152–0156 as co-authors.
+
+- **0151–0152:** retained the existing error on a missing DMA record.
+  Our server already requests aligned bounds. A gap at the requested
+  start does not identify a neighboring entry as the requested remainder.
+- **0153:** compare the original resource reference with the reference
+  resolved for unmap when both are available. The comparison token stays
+  internal; address reuse can hide a change. A mismatch emits a warning
+  and does not change the selected mapping. Origin offset and length are
+  recorded before BAR1 translation for all paths, including direct FBMEM.
+  Both surviving fragments and the temporary unmap record inherit them.
+- **0154:** count constructed virtual memory objects with a nonempty DMA
+  tree at destruction. No tree walk or forced unmap. The count measures
+  objects, not individual entries or leaked bytes.
+- **0155–0156:** count missing DMA starts separately from resource server
+  lookup misses. No per-object orphan estimate, procfs counter or silent
+  success. The reason for a miss remains unknown.
+
+All changes in this group require `NV_RM_PRESSURE_TRACE=1`. The three
+warning sites (`DMA unmap miss`, `DMA owner mismatch`, `DMA residual`)
+report the first 32 occurrences and subsequent powers of two per site
+using 32-bit counters. They can wrap. Regenerate `RmMsg` line filters
+for this checkout; revision 12 filters will miss the new locations.
+
 ## Revision 11
 
 - [#1278](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1278)
@@ -53,13 +81,13 @@ DMA structure and adds a modeset helper. Release builds normally suppress
 enable journal output. Use targeted `RmMsg` rules for the relevant sites.
 Keep output private: it may include addresses, handles and process IDs.
 
-RM reports at most 32 events per counter, with separate counters for
+Revision 12 reports at most 32 events per RM counter, with separate counters for
 unmap miss categories and selected PMA requests. Filtering happens after the
 counter advances. `freeBytes` samples total free memory before rollback;
 it cannot establish the largest available contiguous allocation.
 `sameMapperHit` tests the requested start address in one mapper's DMA
 tree. It cannot establish ownership of a conflicting GVAS entry.
-Direct FBMEM mappings omit origin metadata in this revision. A zero serial
+Direct FBMEM mappings omit origin metadata in revision 12. A zero serial
 or length is inconclusive, and `rs=3` can include an exact match.
 `waits` counts calls to the scrubber, including an empty queue.
 NVKMS and DRM limit reports to 128 per stage or fallback category.

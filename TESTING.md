@@ -8,6 +8,11 @@ Clang under ASan and UBSan. It checks:
   allocator faults, shared references, two contexts and untracked ranges.
 - Descriptor destruction depth and callback order for parent chains of 256
   and 16,384 nodes, shared parents, preallocated children and a standby buffer.
+- DMA lookup error returns, unknown and differing resource references,
+  residual tree reporting and sampling at 64 misses, with tracing on and off.
+  `python3 tests/rm/test-split.py .` additionally checks the real DMA tree
+  across a gap, address reuse and adjacent entries, and verifies lineage
+  on temporary and surviving fragments under allocation and unmap failures.
 - Semaphore registration on a selected node, including duplicate updates,
   duplicate handles and failed listener allocation.
 - Repeated NISO teardown, cached and failed CE queries, missing and present

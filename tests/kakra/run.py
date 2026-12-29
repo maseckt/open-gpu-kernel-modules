@@ -38,6 +38,26 @@ def descriptors():
     return code.replace("void\nmemdescDestroy\n", "static void destroy_body\n", 1)
 
 
+def dma():
+    text = (RM / "kernel/mem_mgr/virtual_mem.c").read_text()
+    create = section(text, "    status = intermapCreateDmaMapping(pClient, pVirtualMemory, &pDmaMappingInfo,",
+                     "    if (bBar1P2P)")
+    unmap = section(text, "    // Get DMA mapping info.\n    pDmaMappingInfo = intermapGetDmaMapping",
+                    "    NvBool bPartialUnmap")
+    owner = section(text, "    RsResource *pMappableResource = NULL;",
+                    "    CLI_DMA_MAPPING_INFO *pDmaMappingInfoLeft")
+    resolve = section(text, "        pMappableResource = pSrcMemoryRef->pResource;",
+                      "        pMemorySrc = dynamicCast")
+    destroy = section(text.split("\nvirtmemDestruct_IMPL\n", 1)[1],
+                      "    NV_ASSERT(pMemDesc);", "    memDestructCommon(pMemory);")
+    return (create + "    return status;\n}\n"
+            "static int lookup(VM *pVirtualMemory, Params *pParams, unsigned hMemory, Ref *pSrcMemoryRef)\n"
+            "{\n    Mapping *pDmaMappingInfo;\n    NvU64 dmaOffset = pParams->dmaOffset;\n"
+            + owner + "    if (hMemory) {\n" + resolve + "    }\n" + unmap + "    return NV_OK;\n}\n"
+            "static void destroy(VM *pVirtualMemory, unsigned hClient, unsigned hVASpace)\n{\n"
+            + destroy + "}\n")
+
+
 def devices():
     modeset = ROOT / "src/nvidia-modeset"
     return "".join((
@@ -54,6 +74,8 @@ def main():
         exe = Path(work) / "probe"
         for name, extract, flags in (("bar", bar, []), ("waiters", waiters, []),
                                      ("descriptors", descriptors, []),
+                                     ("dma", dma, ["-DNV_RM_PRESSURE_TRACE=0"]),
+                                     ("dma", dma, ["-DNV_RM_PRESSURE_TRACE=1"]),
                                      ("devices", devices, []),
                                      ("devices", devices, ["-DLEGACY_IRQ"])):
             template = (HERE / f"{name}.c").read_text()

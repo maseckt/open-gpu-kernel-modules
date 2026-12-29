@@ -11,7 +11,7 @@ def section(name, first, last):
 
 node=section('inc/libraries/containers/btree.h','typedef struct NODE','NV_STATUS btreeEnumStart')
 tree=section('src/libraries/containers/btree/btree.c','static void _rotateLeft','NV_STATUS\nbtreeEnumStart')
-mapping=section('src/kernel/rmapi/mapping_list.c','NV_STATUS\nintermapPrepareDmaNode','CLI_DMA_MAPPING_INFO *\nintermapGetDmaMapping')
+mapping=section('src/kernel/rmapi/mapping_list.c','NV_STATUS\nintermapPrepareDmaNode','/*!\n * @brief Lookup mapping info in VA space')
 vm='src/kernel/mem_mgr/virtual_mem.c'
 locals_=section(vm,'CLI_DMA_MAPPING_INFO *pDmaMappingInfoLeft = NULL;', '    if (hMemory != NV01_NULL_OBJECT)')
 body=section(vm,'    if (dmaOffset > pDmaMappingInfo->DmaOffset)\n','    // vGPU:')
@@ -41,10 +41,16 @@ enum { NV_OK=0,NV_TRUE=1,NV_FALSE=0,NV_ERR_INVALID_ARGUMENT=2,NV_ERR_INVALID_POI
 #define NV_ASSERT_OK_OR_RETURN(x) do{int rc=(x);if(rc)return rc;}while(0)
 #define NV_ASSERT_OK_OR_GOTO(s,x,label) do{s=(x);if(s)goto label;}while(0)
 #define NV_PRINTF(...) ((void)0)
+#define PORT_ATOMIC
+#define portAtomicIncrementU32(p) (++*(p))
 #define DBG_BREAKPOINT() ((void)0)
 ''' + node + tree + r'''
 typedef struct {NvU64 Size; OBJGPU *pGpu;} Desc;
-typedef struct {Desc *pMemDesc;NvU64 DmaOffset,mapPageSize;int Flags,Flags2,bP2P,addressTranslation,aperture,bNeedL2InvalidateAtUnmap;} CLI_DMA_MAPPING_INFO,*PCLI_DMA_MAPPING_INFO;
+typedef struct {Desc *pMemDesc;NvU64 DmaOffset,mapPageSize;int Flags,Flags2,bP2P,addressTranslation,aperture,bNeedL2InvalidateAtUnmap;
+#if NV_RM_PRESSURE_TRACE
+ struct {uintptr_t ownerToken; unsigned serial,splits,unmaps;} trace;
+#endif
+} CLI_DMA_MAPPING_INFO,*PCLI_DMA_MAPPING_INFO;
 typedef struct {PNODE DevMemoryTable;} Device;
 typedef struct {Device *pDevice;int bReserveVaOnAlloc,bRpcAlloc;PNODE pDmaMappingList; NODE devMemoryTableNode;} VirtualMemory;
 static int nth,failAt,calls,dmaFail;
@@ -88,7 +94,11 @@ static int observe(VirtualMemory *v,CLI_DMA_MAPPING_INFO *old){
  }
  return dmaFail;
 }
+#if NV_RM_PRESSURE_TRACE
+#define dmaFreeMap(g,d,v,m,u,f) (assert((u)->trace.ownerToken == old->trace.ownerToken && (u)->trace.serial == old->trace.serial),observe(m,old))
+#else
 #define dmaFreeMap(g,d,v,m,u,f) observe(m,old)
+#endif
 #define memdescGetAddressSpace(d) 0
 #define ADDR_FBMEM 1
 #define memdescUnmapIommu(...) ((void)0)
@@ -111,6 +121,9 @@ static int run(int lo,int hi,int fail,int dma,int neighbors){
  Device d={0};VirtualMemory v={.pDevice=&d,.bReserveVaOnAlloc=1};
  failAt=0;
  CLI_DMA_MAPPING_INFO *old=add(&v,2,4);
+#if NV_RM_PRESSURE_TRACE
+ old->trace.ownerToken=1234;old->trace.serial=17;old->trace.splits=3;
+#endif
  if(neighbors){add(&v,1,1);add(&v,6,1);}
  nth=calls=0;failAt=fail;dmaFail=dma;
  int rc=unmap(&v,old,lo*RM_PAGE_SIZE,(hi-lo)*RM_PAGE_SIZE);
@@ -123,6 +136,12 @@ static int run(int lo,int hi,int fail,int dma,int neighbors){
    CLI_DMA_MAPPING_INFO *p=n->Data;
    assert(p->DmaOffset==n->keyStart && p->pMemDesc->Size==n->keyEnd-n->keyStart+1);
    if((fail||dma)&&i>=2&&i<6&&p!=old)bad=1;
+#if NV_RM_PRESSURE_TRACE
+   if(i>=2&&i<6){
+    assert(p->trace.ownerToken==1234 && p->trace.serial==17);
+    assert(p->trace.splits==((fail||dma)?3:4));
+   }else assert(!p->trace.ownerToken);
+#endif
   }
  }
  assert(d.DevMemoryTable==(v.pDmaMappingList?&v.devMemoryTableNode:NULL));
@@ -189,7 +208,26 @@ static void check_aligned_overlap(int lo,int hi){
  free(old->pMemDesc);
  assert(!intermapDelDmaMapping(NULL,&v,old->DmaOffset));
 }
+static void check_gap(void){
+ Device d={0};VirtualMemory v={.pDevice=&d,.bReserveVaOnAlloc=1};
+ failAt=0;
+ CLI_DMA_MAPPING_INFO *next=add(&v,3,1);
+ assert(!intermapGetDmaMapping(&v,3*RM_PAGE_SIZE-1));
+ assert(intermapGetDmaMapping(&v,3*RM_PAGE_SIZE)==next);
+ CLI_DMA_MAPPING_INFO *other=add(&v,2,1);
+ assert(intermapGetDmaMapping(&v,3*RM_PAGE_SIZE-1)==other);
+ assert(intermapGetDmaMapping(&v,3*RM_PAGE_SIZE)==next);
+ free(other->pMemDesc);
+ assert(!intermapDelDmaMapping(NULL,&v,2*RM_PAGE_SIZE));
+ assert(!intermapGetDmaMapping(&v,3*RM_PAGE_SIZE-1));
+ assert(intermapGetDmaMapping(&v,3*RM_PAGE_SIZE)==next);
+ free(next->pMemDesc);
+ assert(!intermapDelDmaMapping(NULL,&v,3*RM_PAGE_SIZE));
+ assert(!d.DevMemoryTable && !v.pDmaMappingList);
+}
 int main(void){
+ check_gap();
+ puts("DMA gap, adjacent mapping and address reuse OK");
  check_aligned_overlap(3,6);
  check_aligned_overlap(2,5);
  check_aligned_overlap(3,5);
@@ -208,7 +246,9 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory() as tmp:
     for cc in ('gcc','clang'):
+      for trace in (0,1):
+        print(cc, 'NV_RM_PRESSURE_TRACE=', trace, flush=True)
         exe=Path(tmp)/cc
-        subprocess.run([cc,'-std=c17','-fsanitize=address,undefined','-fno-sanitize-recover=all','-x','c','-','-o',exe],input=code,text=True,check=True)
+        subprocess.run([cc,f'-DNV_RM_PRESSURE_TRACE={trace}','-std=c17','-fsanitize=address,undefined','-fno-sanitize-recover=all','-x','c','-','-o',exe],input=code,text=True,check=True)
         if subprocess.run([exe]).returncode:
             sys.exit(1)

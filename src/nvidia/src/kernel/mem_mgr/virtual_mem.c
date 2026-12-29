@@ -623,6 +623,18 @@ virtmemDestruct_IMPL
 
     NV_ASSERT(pMemDesc);
 
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+    // Count affected objects, without walking or releasing their DMA trees.
+    if (pVirtualMemory->pDmaMappingList != NULL)
+    {
+        static PORT_ATOMIC NvU32 reports;
+        NvU32 count = portAtomicIncrementU32(&reports);
+        if (count <= 32U || (count & (count - 1U)) == 0U)
+            NV_PRINTF(LEVEL_WARNING, "DMA residual: client=%x mapper=%x vasHandle=%x objects=%u\n",
+                      hClient, RES_GET_HANDLE(pVirtualMemory), hVASpace, count);
+    }
+#endif
+
     memDestructCommon(pMemory);
 
     //
@@ -1164,6 +1176,17 @@ virtmemMapTo_IMPL
     if (status != NV_OK)
         return status;
 
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+    // Record the request before any BAR1 P2P offset translation.
+    {
+        static PORT_ATOMIC NvU32 serial;
+        pDmaMappingInfo->trace.serial = portAtomicIncrementU32(&serial);
+        pDmaMappingInfo->trace.originOffset = offset;
+        pDmaMappingInfo->trace.originLength = length;
+        pDmaMappingInfo->trace.ownerToken = (NvUPtr)pMemoryRef;
+    }
+#endif
+
     if (bBar1P2P)
     {
         DMA_BAR1P2P_MAPPING_PRARAMS params = {0};
@@ -1331,15 +1354,6 @@ virtmemMapTo_IMPL
         if (!pMemory->bRpcAlloc || gpuIsSplitVasManagementServerClientRmEnabled(pGpu))
         {
             pDmaMappingInfo->DmaOffset = *pDmaOffset; // in case this is 'in'
-#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
-            {
-                static PORT_ATOMIC NvU32 serial;
-                pDmaMappingInfo->trace.serial = portAtomicIncrementU32(&serial);
-                pDmaMappingInfo->trace.originOffset = offset;
-                pDmaMappingInfo->trace.originLength = length;
-            }
-#endif
-
             // allocate mapping in VirtualMemory object
             status = dmaAllocMap(pGpu, pDma, pVas, pVirtualMemory, pSrcMemory, pDmaMappingInfo);
             if (status != NV_OK)
@@ -1555,6 +1569,9 @@ virtmemUnmapFrom_IMPL
     NV_STATUS   status            = NV_OK;
     NvBool      bIsIndirectPeer   = NV_FALSE;
     RsResource *pMappableResource = NULL;
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+    NvUPtr ownerToken = 0;
+#endif
     CLI_DMA_MAPPING_INFO *pDmaMappingInfoLeft = NULL;
     NvBool                bDmaMappingInfoLeftRegistered = NV_FALSE;
     CLI_DMA_MAPPING_INFO *pDmaMappingInfoRight = NULL;
@@ -1580,6 +1597,9 @@ virtmemUnmapFrom_IMPL
             return status;
 
         pMappableResource = pSrcMemoryRef->pResource;
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        ownerToken = (NvUPtr)pSrcMemoryRef;
+#endif
         pMemorySrc = dynamicCast(pSrcMemoryRef->pResource, Memory);
         if (pMemorySrc != NULL)
         {
@@ -1603,14 +1623,29 @@ virtmemUnmapFrom_IMPL
 #if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
     if (pDmaMappingInfo == NULL)
     {
+        // A missing start can reflect a server fragment or a failed rollback.
+        // It does not establish that the rest of the range is unmapped.
         static PORT_ATOMIC NvU32 reports;
-        if (portAtomicIncrementU32(&reports) <= 32U)
-            NV_PRINTF(LEVEL_WARNING, "DMA unmap miss: client=%x mapper=%x offset=%llx size=%llx explicit=%u\n",
+        NvU32 count = portAtomicIncrementU32(&reports);
+        if (count <= 32U || (count & (count - 1U)) == 0U)
+            NV_PRINTF(LEVEL_WARNING, "DMA unmap miss: client=%x mapper=%x offset=%llx size=%llx explicit=%u memory=%x count=%u\n",
                       RES_GET_CLIENT_HANDLE(pVirtualMemory), RES_GET_HANDLE(pVirtualMemory),
-                      dmaOffset, pParams->size, (NvU32)(pParams->pbRetained != NULL));
+                      dmaOffset, pParams->size, (NvU32)(pParams->pbRetained != NULL), hMemory, count);
     }
     else
+    {
         pDmaMappingInfo->trace.unmaps++;
+        if (ownerToken && pDmaMappingInfo->trace.ownerToken &&
+            ownerToken != pDmaMappingInfo->trace.ownerToken)
+        {
+            static PORT_ATOMIC NvU32 reports;
+            NvU32 count = portAtomicIncrementU32(&reports);
+            if (count <= 32U || (count & (count - 1U)) == 0U)
+                NV_PRINTF(LEVEL_WARNING, "DMA owner mismatch: client=%x mapper=%x offset=%llx size=%llx memory=%x serial=%u count=%u\n",
+                          RES_GET_CLIENT_HANDLE(pVirtualMemory), RES_GET_HANDLE(pVirtualMemory),
+                          dmaOffset, pParams->size, hMemory, pDmaMappingInfo->trace.serial, count);
+        }
+    }
 #endif
     NV_ASSERT_OR_RETURN(pDmaMappingInfo != NULL, NV_ERR_INVALID_OBJECT_HANDLE);
     NV_ASSERT_OR_RETURN(pDmaMappingInfo->pMemDesc != NULL, NV_ERR_INVALID_STATE);
@@ -1738,6 +1773,9 @@ virtmemUnmapFrom_IMPL
             failed);
 
         pDmaMappingInfoUnmap->DmaOffset                = dmaOffset;
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        pDmaMappingInfoUnmap->trace = pDmaMappingInfo->trace;
+#endif
         pDmaMappingInfoUnmap->bP2P                     = pDmaMappingInfo->bP2P;
         pDmaMappingInfoUnmap->addressTranslation       = pDmaMappingInfo->addressTranslation;
         pDmaMappingInfoUnmap->mapPageSize              = pDmaMappingInfo->mapPageSize;
