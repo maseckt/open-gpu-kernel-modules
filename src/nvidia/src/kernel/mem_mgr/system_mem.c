@@ -36,6 +36,7 @@
 #include "gpu/device/device.h"
 
 #include "gpu/mem_mgr/carveout_mgr.h"
+#include "nv-vram-pressure.h"
 
 #include "gpu/mem_mgr/sysmem_scrub.h"
 
@@ -243,6 +244,10 @@ sysmemConstruct_IMPL
     NvU32 flags;
     RM_ATTR_PAGE_SIZE pageSizeAttr;
     NvBool bRetry = NV_FALSE;
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+    NvBool retried = NV_FALSE;
+    NvU64 retryBytes = 0;
+#endif
     NvBool bLockAcquired = NV_FALSE;
     NvBool bPrevSkipIommuMapping = NV_FALSE;
     NvU64  scanoutCarveoutBase = 0;
@@ -549,6 +554,11 @@ sysmemConstruct_IMPL
                     NV_CHECK_OK_OR_GOTO(rmStatus, LEVEL_ERROR, rmStatus, failed_free_memdesc);
                 }
                 NV_PRINTF(LEVEL_INFO, "Sysmem alloc failed, retrying with page size 0x%llx.\n", pageSize);
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+                retried = NV_TRUE;
+                retryBytes = pAllocData->size;
+                NV_PRESSURE_EVENT(SYSMEM_PAGE_RETRY, retryBytes);
+#endif
             }
             else
             {
@@ -726,12 +736,20 @@ sysmemConstruct_IMPL
         bLockAcquired = NV_FALSE;
     }
 
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+    if (retried)
+        NV_PRESSURE_EVENT(SYSMEM_RETRY_OK, retryBytes);
+#endif
     return rmStatus;
 
 // Resource cleanup on failure
 failed_destruct_common:
 failed_free_memdesc:
 failed_destroy_memdesc:
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+    if (retried)
+        NV_PRESSURE_EVENT(SYSMEM_RETRY_FAIL, retryBytes);
+#endif
     if (bLockAcquired)
     {
         // UNLOCK: release GPUs lock

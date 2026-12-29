@@ -26,6 +26,9 @@ SRC_COMMON = ../common
 CONDITIONAL_CFLAGS :=
 
 CFLAGS += -include $(SRC_COMMON)/sdk/nvidia/inc/cpuopsys.h
+ifeq ($(NV_PRESSURE_COUNTERS),1)
+  CFLAGS += -DNV_PRESSURE_COUNTERS=1
+endif
 
 CFLAGS += -I kernel/inc
 CFLAGS += -I interface

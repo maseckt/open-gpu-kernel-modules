@@ -54,6 +54,40 @@ report the first 32 occurrences and subsequent powers of two per site
 using 32-bit counters. They can wrap. Regenerate `RmMsg` line filters
 for this checkout; revision 12 filters will miss the new locations.
 
+### Optional pressure and fix counters (0149, 0169, 0195)
+
+Adapted from Kai Krakow (kakra), with Claude Opus 5.5 credited as
+co-author in all three patches of the pinned export. Use a clean build
+with `NV_PRESSURE_COUNTERS=1` passed to make for both RM and kernel
+interfaces. The default is off. This switch is independent of tracing.
+Do not mix components from different builds.
+
+With procfs available, `/proc/driver/nvidia/vram_pressure` and
+`/proc/driver/nvidia/fix_hits` expose module-wide read-only totals using
+the driver's standard procfs permissions. Each row has an event name,
+count, cumulative bytes and monotonic timestamp in ns. Sample differences
+within one module load. Fields are independent atomic samples; concurrent
+updates can straddle a read or publish timestamps out of order. Bytes can
+count the same request at several stages. They do not measure free VRAM.
+
+- **0149:** distinguish `vidmem_no_memory` from `vidmem_hard_limit`,
+  including early accounting failures. These are status codes, not a
+  diagnosis of physical exhaustion. Count smaller-page sysmem attempts
+  after retry guards, and one final constructor outcome per retried request.
+  Separate DMA ioctl failures, client lookup misses and VM destruction
+  with remaining DMA entries. These events can overlap.
+- **GEM:** count video-to-system fallback attempts and their allocation
+  outcomes. `gem_sysmem_handle_ok` requires successful GEM initialization
+  and handle creation too. A system-to-system retry is excluded.
+  `gem_alloc_fail` covers final KAPI allocation failure, including scanout.
+  No compression retry, backoff or placement change is included.
+- **0169:** `semsurf_waiter_kept` counts failure cleanup preserving an
+  update-only node. Counters for recovery paths absent here are omitted.
+- **0195:** `shifted_unmap` counts offset corrections accepted by the
+  existing prologue. `_ok` and `_fail` record the resource server return
+  status. No extension of the shifted-unmap eligibility rules from 0194.
+  A successful return does not verify hardware state.
+
 ## Revision 11
 
 - [#1278](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1278)

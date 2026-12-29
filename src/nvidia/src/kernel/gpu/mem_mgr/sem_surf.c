@@ -22,6 +22,7 @@
  */
 
 #include "gpu/mem_mgr/sem_surf.h"
+#include "nv-vram-pressure.h"
 #include "os/os.h" // NV_MEMORY_NONCONTIGUOUS, osEventNotification
 #include "gpu/device/device.h"
 #include "gpu_mgr/gpu_mgr.h"
@@ -1643,6 +1644,10 @@ cleanupValueListener:
         listRemove(&pIndexListeners->listeners, pValueListeners);
         portMemFree(pValueListeners);
     }
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+    else if (!pValueListeners->pListeners)
+        NV_PRESSURE_EVENT(SEMSURF_WAITER_KEPT, 0);
+#endif
 
 cleanupIndexListener:
     if (listCount(&pIndexListeners->listeners) == 0)

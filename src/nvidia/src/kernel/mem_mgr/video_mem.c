@@ -36,6 +36,7 @@
 #include "gpu/device/device.h"
 #include "gpu/bus/third_party_p2p.h"
 #include "gpu/bus/kern_bus.h"
+#include "nv-vram-pressure.h"
 
 #include "class/cl0040.h" // NV01_MEMORY_LOCAL_USER
 
@@ -625,8 +626,17 @@ vidmemConstruct_IMPL
 
     if (!IS_MIG_ENABLED(pGpu))
     {
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+        NV_STATUS charge = memacctTryCharge(pRmClient, pGpu->gpuId, pAllocData->size, &pMemory->pCharge);
+        if (charge == NV_ERR_RESOURCE_ACCOUNTING_HARD_LIMIT_EXCEEDED)
+            NV_PRESSURE_EVENT(VIDMEM_HARD_LIMIT, pAllocData->size);
+        else if (charge == NV_ERR_NO_MEMORY)
+            NV_PRESSURE_EVENT(VIDMEM_NO_MEMORY, pAllocData->size);
+        NV_CHECK_OK_OR_RETURN(LEVEL_ERROR, charge);
+#else
         NV_CHECK_OK_OR_RETURN(LEVEL_ERROR,
             memacctTryCharge(pRmClient, pGpu->gpuId, pAllocData->size, &pMemory->pCharge));
+#endif
     }
 
     if (pCallContext->secInfo.privLevel >= RS_PRIV_LEVEL_KERNEL)
@@ -983,6 +993,12 @@ vidmemConstruct_IMPL
 done:
     if (pMemory->pCharge != NULL && rmStatus != NV_OK)
         memacctReleaseCharge(pMemory->pCharge);
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+    if (rmStatus == NV_ERR_NO_MEMORY)
+        NV_PRESSURE_EVENT(VIDMEM_NO_MEMORY, pAllocData->size);
+    else if (rmStatus == NV_ERR_RESOURCE_ACCOUNTING_HARD_LIMIT_EXCEEDED)
+        NV_PRESSURE_EVENT(VIDMEM_HARD_LIMIT, pAllocData->size);
+#endif
 
     //
     // If the allocation failed after curFbUsage was already incremented,

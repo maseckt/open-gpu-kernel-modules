@@ -26,6 +26,7 @@
 #include "nvport/atomic.h"
 #endif
 #include "mem_mgr/vaspace.h"
+#include "nv-vram-pressure.h"
 #include "gpu/mem_mgr/virt_mem_allocator.h"
 #include "virtualization/hypervisor/hypervisor.h"
 #include "vgpu/rpc.h"
@@ -623,6 +624,10 @@ virtmemDestruct_IMPL
 
     NV_ASSERT(pMemDesc);
 
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+    if (pVirtualMemory->pDmaMappingList != NULL)
+        NV_PRESSURE_EVENT(DMA_RESIDUAL_VM, 0);
+#endif
 #if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
     // Count affected objects, without walking or releasing their DMA trees.
     if (pVirtualMemory->pDmaMappingList != NULL)
@@ -1620,6 +1625,10 @@ virtmemUnmapFrom_IMPL
 
     // Get DMA mapping info.
     pDmaMappingInfo = intermapGetDmaMapping(pVirtualMemory, dmaOffset);
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+    if (pDmaMappingInfo == NULL)
+        NV_PRESSURE_EVENT(DMA_UNMAP_MISS, pParams->size);
+#endif
 #if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
     if (pDmaMappingInfo == NULL)
     {

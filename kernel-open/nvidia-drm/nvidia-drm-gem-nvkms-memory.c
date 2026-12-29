@@ -27,6 +27,7 @@
 #include "nvidia-drm-gem-nvkms-memory.h"
 #include "nvidia-drm-helper.h"
 #include "nv_drm_common_ioctl.h"
+#include "nv-vram-pressure.h"
 
 #include <drm/drm_drv.h>
 #include <drm/drm_prime.h>
@@ -620,6 +621,9 @@ int nv_drm_gem_alloc_nvkms_memory_ioctl(struct drm_device *dev,
 {
     struct nv_drm_device *nv_dev = to_nv_device(dev);
     struct drm_nvidia_gem_alloc_nvkms_memory_params *p = data;
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+    bool videoFallback = false;
+#endif
 #if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
     bool first_failed, first_video;
 #endif
@@ -659,11 +663,24 @@ int nv_drm_gem_alloc_nvkms_memory_ioctl(struct drm_device *dev,
     first_video = allocParams.useVideoMemory;
 #endif
     if (pMemory == NULL && (p->flags & NV_GEM_ALLOC_NO_SCANOUT)) {
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+        videoFallback = allocParams.useVideoMemory;
+        if (videoFallback)
+            NV_PRESSURE_EVENT(GEM_SYSMEM_FALLBACK, p->memory_size);
+#endif
         NV_DRM_DEV_LOG_INFO(
                 nv_dev,
                 "Failed to allocate NVKMS video memory for GEM object, trying to fall back to sysmem");
         allocParams.useVideoMemory = false;
         pMemory = nvKms->allocateMemory(nv_dev->pDevice, &allocParams);
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+        if (videoFallback) {
+            if (pMemory)
+                NV_PRESSURE_EVENT(GEM_SYSMEM_ALLOC_OK, p->memory_size);
+            else
+                NV_PRESSURE_EVENT(GEM_SYSMEM_ALLOC_FAIL, p->memory_size);
+        }
+#endif
     }
 #if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
     if (first_failed) {
@@ -679,6 +696,7 @@ int nv_drm_gem_alloc_nvkms_memory_ioctl(struct drm_device *dev,
 #endif
 
     if (pMemory == NULL) {
+        NV_PRESSURE_EVENT(GEM_ALLOC_FAIL, p->memory_size);
         ret = -EINVAL;
         NV_DRM_DEV_LOG_ERR(nv_dev,
                            "Failed to allocate NVKMS memory for GEM object");
@@ -691,9 +709,14 @@ int nv_drm_gem_alloc_nvkms_memory_ioctl(struct drm_device *dev,
         goto nvkms_gem_obj_init_failed;
     }
 
-    return nv_drm_gem_handle_create_drop_reference(filep,
-                                                   &nv_nvkms_memory->base,
-                                                   &p->handle);
+    ret = nv_drm_gem_handle_create_drop_reference(filep,
+                                                  &nv_nvkms_memory->base,
+                                                  &p->handle);
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+    if (videoFallback && !ret)
+        NV_PRESSURE_EVENT(GEM_SYSMEM_HANDLE_OK, p->memory_size);
+#endif
+    return ret;
 
 nvkms_gem_obj_init_failed:
     nvKms->freeMemory(nv_dev->pDevice, pMemory);

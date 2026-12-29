@@ -35,6 +35,7 @@
 #include <core/locks.h>
 #include <nv.h>
 #include <nv_escape.h>
+#include <nv-vram-pressure.h>
 #include <osapi.h>
 #include <rmapi/exports.h>
 #include <nv-unix-nvos-params-wrappers.h>
@@ -702,6 +703,10 @@ NV_STATUS RmIoctl(
             NV_CTL_DEVICE_ONLY(nv);
 
             Nv04MapMemoryDmaWithSecInfo(pApi, secInfo);
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+            if (pApi->status != NV_OK)
+                NV_PRESSURE_EVENT(DMA_MAP_FAIL, pApi->length);
+#endif
             break;
         }
 
@@ -718,6 +723,10 @@ NV_STATUS RmIoctl(
             NV_CTL_DEVICE_ONLY(nv);
 
             Nv04UnmapMemoryDmaWithSecInfo(pApi, secInfo);
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+            if (pApi->status != NV_OK)
+                NV_PRESSURE_EVENT(DMA_UNMAP_FAIL, pApi->size);
+#endif
             break;
         }
 

@@ -31,6 +31,7 @@
 #include "nv_speculation_barrier.h"
 
 #if !RS_STANDALONE
+#include "nv-vram-pressure.h"
 #if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
 #include "nvport/atomic.h"
 #endif
@@ -2792,11 +2793,29 @@ serverInterUnmap
     if (status != NV_OK)
         goto done;
 
+#if !RS_STANDALONE && defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+    const NvU64 requestedOffset = pParams->dmaOffset;
+    const NvU64 requestedSize = pParams->size;
+#endif
     status = serverInterUnmap_Prologue(pServer, pParams);
     if (status != NV_OK)
         goto done;
 
+#if !RS_STANDALONE && defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+    const NvBool normalized = (requestedOffset != pParams->dmaOffset);
+    if (normalized)
+        NV_PRESSURE_EVENT(SHIFTED_UNMAP, requestedSize);
+#endif
     status = serverInterUnmapInternal(pServer, pClient, pMapperRef, pContextRef, pParams);
+#if !RS_STANDALONE && defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+    if (normalized)
+    {
+        if (status == NV_OK)
+            NV_PRESSURE_EVENT(SHIFTED_UNMAP_OK, requestedSize);
+        else
+            NV_PRESSURE_EVENT(SHIFTED_UNMAP_FAIL, requestedSize);
+    }
+#endif
 done:
     serverInterUnmap_Epilogue(pServer, pParams);
 

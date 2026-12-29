@@ -29,6 +29,7 @@
 #if defined(CONFIG_PROC_FS)
 
 #include "nv-procfs.h"
+#include "nv-vram-pressure.h"
 #include "nv_compiler.h"
 #include "nv-reg.h"
 #include "conftest/patches.h"
@@ -242,6 +243,42 @@ nv_procfs_read_version(
 }
 
 NV_DEFINE_SINGLE_NVRM_PROCFS_FILE(version);
+
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+#define NV_PRESSURE_NAME(id, name) [NV_VRAM_PRESSURE_##id] = #name,
+static const char * const nv_pressure_names[] = {
+    NV_PRESSURE_LIST(NV_PRESSURE_NAME)
+    NV_FIX_LIST(NV_PRESSURE_NAME)
+};
+#undef NV_PRESSURE_NAME
+
+static int nv_procfs_pressure_range(struct seq_file *s, NvU32 first, NvU32 end)
+{
+    NvU32 i;
+
+    seq_printf(s, "# event count bytes last_ns now_ns=%llu\n", ktime_get_ns());
+    for (i = first; i < end; i++)
+    {
+        NvU64 count, bytes, last_ns;
+        os_vram_pressure_get(i, &count, &bytes, &last_ns);
+        seq_printf(s, "%s %llu %llu %llu\n", nv_pressure_names[i], count, bytes, last_ns);
+    }
+    return 0;
+}
+
+static int nv_procfs_read_vram_pressure(struct seq_file *s, void *v)
+{
+    return nv_procfs_pressure_range(s, 0, NV_VRAM_PRESSURE_SEMSURF_WAITER_KEPT);
+}
+NV_DEFINE_SINGLE_NVRM_PROCFS_FILE(vram_pressure);
+
+static int nv_procfs_read_fix_hits(struct seq_file *s, void *v)
+{
+    return nv_procfs_pressure_range(s, NV_VRAM_PRESSURE_SEMSURF_WAITER_KEPT,
+                                    NV_VRAM_PRESSURE_EVENT_COUNT);
+}
+NV_DEFINE_SINGLE_NVRM_PROCFS_FILE(fix_hits);
+#endif
 
 static void
 nv_procfs_close_file(
@@ -1423,6 +1460,11 @@ int nv_procfs_init(void)
     if (!entry)
         goto failed;
 
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+    /* Optional diagnostics must not prevent driver initialization. */
+    NV_CREATE_PROC_FILE("vram_pressure", proc_nvidia, vram_pressure, NULL);
+    NV_CREATE_PROC_FILE("fix_hits", proc_nvidia, fix_hits, NULL);
+#endif
     proc_nvidia_gpus = NV_CREATE_PROC_DIR("gpus", proc_nvidia);
     if (!proc_nvidia_gpus)
         goto failed;

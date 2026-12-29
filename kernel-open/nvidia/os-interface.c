@@ -25,6 +25,7 @@
 
 #include "conftest.h"
 #include "os-interface.h"
+#include "nv-vram-pressure.h"
 #include "nv-linux.h"
 #include "nv-pci.h"
 #include <linux/iommu.h>
@@ -1465,6 +1466,38 @@ void NV_API_CALL os_dump_stack(void)
 {
     dump_stack();
 }
+
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+/* Adapted from Kai Krakow's 0149. Fields are sampled independently. */
+static struct {
+    atomic64_t count, bytes, last_ns;
+} nv_pressure[NV_VRAM_PRESSURE_EVENT_COUNT];
+
+void NV_API_CALL os_vram_pressure_event(NvU32 event, NvU64 bytes)
+{
+    if (event >= NV_VRAM_PRESSURE_EVENT_COUNT)
+        return;
+
+    atomic64_inc(&nv_pressure[event].count);
+    atomic64_add(bytes, &nv_pressure[event].bytes);
+    atomic64_set(&nv_pressure[event].last_ns, ktime_get_ns());
+}
+EXPORT_SYMBOL(os_vram_pressure_event);
+
+void NV_API_CALL os_vram_pressure_get(NvU32 event, NvU64 *count, NvU64 *bytes,
+                                      NvU64 *last_ns)
+{
+    if (event >= NV_VRAM_PRESSURE_EVENT_COUNT)
+    {
+        *count = *bytes = *last_ns = 0;
+        return;
+    }
+
+    *count = atomic64_read(&nv_pressure[event].count);
+    *bytes = atomic64_read(&nv_pressure[event].bytes);
+    *last_ns = atomic64_read(&nv_pressure[event].last_ns);
+}
+#endif
 
 typedef struct os_spinlock_s
 {

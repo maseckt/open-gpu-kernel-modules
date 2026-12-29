@@ -58,6 +58,49 @@ def dma():
             + destroy + "}\n")
 
 
+def retries():
+    text = (RM / "kernel/mem_mgr/system_mem.c").read_text()
+    retry = section(text, "        if (rmStatus != NV_OK)\n        {\n            if (bRetry)",
+                    "    } while (bRetry);")
+    return (section(text, "    NvBool retried =", "\n#endif")
+            + "\n    do {\n        rmStatus = remaining-- > 0 ? 1 : 0;\n"
+            + retry + "    } while (bRetry);\n    if (late) goto failed_free_memdesc;\n"
+            + section(text, "    if (retried)\n        NV_PRESSURE_EVENT(SYSMEM_RETRY_OK", "\n#endif")
+            + "\n    return 0;\nfailed_free_memdesc:\n"
+            + section(text, "    if (retried)\n        NV_PRESSURE_EVENT(SYSMEM_RETRY_FAIL", "\n#endif")
+            + "\n    return 1;\n}\n")
+
+
+def counters():
+    ko = ROOT / "kernel-open"
+    hdr = (ko / "common/inc/nv-vram-pressure.h").read_text()
+    assert hdr == (ROOT / "src/common/sdk/nvidia/inc/nv-vram-pressure.h").read_text()
+    os = (ko / "nvidia/os-interface.c").read_text()
+    proc = (ko / "nvidia/nv-procfs.c").read_text()
+    video = (RM / "kernel/mem_mgr/video_mem.c").read_text().split("stdmemDumpInputAllocParams(pAllocData, pCallContext);", 1)[1]
+    return (section(hdr, "#define NV_PRESSURE_LIST", "\n#else")
+            + "\n" + section(os, "/* Adapted from Kai Krakow's 0149.", "\n#endif")
+            + "\n" + section(proc, "#define NV_PRESSURE_NAME", "\n#endif")
+            + "\nstatic int video(int chargeResult, int rmStatus) {\n"
+            "    struct { NvU64 size; } request = {4096}, *pAllocData = &request;\n"
+            + section(video, "    if (!IS_MIG_ENABLED(pGpu))", "    if (pCallContext->secInfo")
+            + section(video, "    if (rmStatus == NV_ERR_NO_MEMORY)\n        NV_PRESSURE_EVENT", "\n#endif")
+            + "\n    return rmStatus;\n}\n")
+
+
+def pressure():
+    gem = ROOT / "kernel-open/nvidia-drm/nvidia-drm-gem-nvkms-memory.c"
+    server = (RM / "libraries/resserv/src/rs_server.c").read_text().split("\nserverInterUnmap\n", 1)[1]
+    return (function(gem, "int nv_drm_gem_alloc_nvkms_memory_ioctl(")
+            + "static int unmap(int delta, int prologue, int result) {\n"
+            "    struct { NvU64 dmaOffset, size; } params = {8192,8192}, *pParams=&params;\n"
+            "    int status=0;\n"
+            + section(server, "    status = serverResLock_Prologue(",
+                      "    serverInterUnmap_Epilogue").replace(
+                          "serverResLock_Prologue(pServer, LOCK_ACCESS_WRITE, pLockInfo, &releaseFlags, 0)", "0")
+            + "    return status;\n}\n")
+
+
 def devices():
     modeset = ROOT / "src/nvidia-modeset"
     return "".join((
@@ -73,6 +116,10 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         exe = Path(work) / "probe"
         for name, extract, flags in (("bar", bar, []), ("waiters", waiters, []),
+                                     ("pressure", pressure, ["-DNV_PRESSURE_COUNTERS=0"]),
+                                     ("pressure", pressure, ["-DNV_PRESSURE_COUNTERS=1"]),
+                                     ("retries", retries, []),
+                                     ("counters", counters, ["-DNV_PRESSURE_COUNTERS=1", "-pthread"]),
                                      ("descriptors", descriptors, []),
                                      ("dma", dma, ["-DNV_RM_PRESSURE_TRACE=0"]),
                                      ("dma", dma, ["-DNV_RM_PRESSURE_TRACE=1"]),

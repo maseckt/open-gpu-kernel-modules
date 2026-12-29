@@ -6,6 +6,10 @@ Clang under ASan and UBSan. It checks:
 
 - Static BAR1 ownership and the complete reuse map/unmap routines with
   allocator faults, shared references, two contexts and untracked ranges.
+- GEM allocation and handle failures, shifted unmap outcomes, accounting
+  limits and sysmem retries. Four host threads issue 40,000 updates per
+  compiler. Both proc readers run against a host seq_file substitute.
+  These tests also check that the two counter headers match.
 - Descriptor destruction depth and callback order for parent chains of 256
   and 16,384 nodes, shared parents, preallocated children and a standby buffer.
 - DMA lookup error returns, unknown and differing resource references,
