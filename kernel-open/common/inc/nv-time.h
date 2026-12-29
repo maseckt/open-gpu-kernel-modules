@@ -41,13 +41,16 @@
 /*
  * in_hardirq() was added in v5.11-rc1 (2020-12-15) to replace in_irq().
  * Fall back to in_irq() for older kernels that don't have in_hardirq().
+ *
+ * The hard IRQ mask can lie entirely above the low byte. Normalize the
+ * result before narrowing it to NvBool (NvU8).
  */
 static inline NvBool nv_in_hardirq(void)
 {
 #if defined(in_hardirq)
-    return in_hardirq();
+    return !!in_hardirq();
 #else
-    return in_irq();
+    return !!in_irq();
 #endif
 }
 
