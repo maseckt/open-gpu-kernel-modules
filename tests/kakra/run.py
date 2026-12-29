@@ -32,6 +32,12 @@ def waiters():
     return section(text, "    if (newValue)\n", "\ncleanupIndexListener:")
 
 
+def descriptors():
+    # Route recursive calls through the depth counter; leave the body intact.
+    code = function(RM / "kernel/gpu/mem_mgr/mem_desc.c", "void\nmemdescDestroy\n")
+    return code.replace("void\nmemdescDestroy\n", "static void destroy_body\n", 1)
+
+
 def devices():
     modeset = ROOT / "src/nvidia-modeset"
     return "".join((
@@ -47,6 +53,7 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         exe = Path(work) / "probe"
         for name, extract, flags in (("bar", bar, []), ("waiters", waiters, []),
+                                     ("descriptors", descriptors, []),
                                      ("devices", devices, []),
                                      ("devices", devices, ["-DLEGACY_IRQ"])):
             template = (HERE / f"{name}.c").read_text()

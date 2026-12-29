@@ -6,6 +6,8 @@ Clang under ASan and UBSan. It checks:
 
 - Static BAR1 ownership and the complete reuse map/unmap routines with
   allocator faults, shared references, two contexts and untracked ranges.
+- Descriptor destruction depth and callback order for parent chains of 256
+  and 16,384 nodes, shared parents, preallocated children and a standby buffer.
 - Semaphore registration on a selected node, including duplicate updates,
   duplicate handles and failed listener allocation.
 - Repeated NISO teardown, cached and failed CE queries, missing and present
