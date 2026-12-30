@@ -9,7 +9,7 @@ patch numbers refer to the [pinned export by kakra](https://github.com/kakra/ogk
 ([driver snapshot](https://github.com/kakra/open-gpu-kernel-modules/tree/4d60f3cbe707e5862213ffe4af8466c44d7c01d6)).
 The export credits [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 as the source or intermediate series. Author names below follow the exported
-patch headers. All sixteen also credit Claude Opus 5.5 as co-author.
+patch headers. All eighteen also credit Claude Opus 5.5 as co-author.
 
 | Export | Author | Change and local differences |
 | --- | --- | --- |
@@ -23,6 +23,8 @@ patch headers. All sixteen also credit Claude Opus 5.5 as co-author.
 | 0090 | Tom Englund, [NVIDIA issue #1418](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1418) | Remember the engine list under its insertion lock and drain active notifications on that same list during unregister. |
 | 0100 | lain, [NVIDIA #1426](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1426) | Start with an empty result and acquire the reuse reference after range allocation. Keep the existing error reporting at both call sites. |
 | 0124 | Tom Englund | Reclaim queued flips on NVKMS apply rejection after the state swap. Preserve accepted hardware flips on syncpt copy failure. This adaptation keeps the existing semaphore preflight, queues hardware and deferred events in FIFO order and tracks successful vblank acquisition per flip. |
+| 0132 | Tom Englund | Bound DMA address writes by the requested page count and reject short mappings. Locally require full coverage at initial SGT registration for physical and DMA addresses too. |
+| 0133 | Tom Englund | Preserve 64-bit DMA-BUF sizes and inclusive limits through KAPI and RM. Reject zero aligned sizes and page counts above the single imported submap's 32-bit capacity. |
 | 0158 | Tom Englund, based on DejfCold's idea in [NVIDIA #1547](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1547) | Walk parent descriptors iteratively, freeing each owned child before releasing its parent reference. Standby destruction can still recurse. |
 | 0159 | Tom Englund | Preserve another semaphore waiter's auto-update when registration fails. |
 | 0161 | Tom Englund | Clear the NISO surface being released, including when freeing the semaphore before the notifier. |
@@ -110,6 +112,10 @@ count the same request at several stages. They do not measure free VRAM.
   If fence conversion fails, the driver cancels reservations and calls
   `drm_atomic_helper_unprepare_planes`. Check that the target kernel exports
   this helper. See 0124 above for event handling after the state swap.
+
+The DMA-BUF size changes affect internal function signatures. Rebuild RM,
+NVKMS and the kernel modules together. Mixing old and new objects can pass
+a size through incompatible argument types.
 
 ## Memory diagnostics
 

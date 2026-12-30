@@ -6,6 +6,10 @@ Clang under ASan and UBSan. It checks:
 
 - Static BAR1 ownership and the complete reuse map/unmap routines with
   allocator faults, shared references, two contexts and untracked ranges.
+- DMA-BUF file descriptor and pointer imports, attachment and mapping
+  failures, KAPI limits around 4 GiB, RM alignment for 4 and 64 KiB pages,
+  and short, exact and excess scatterlist coverage. Sizes are synthetic;
+  the harness does not allocate multi-gigabyte buffers or program an IOMMU.
 - PRIME owner lifetime on final and shared GEM release, size validation,
   allocation failure and optional KAPI handles. Semaphore tests cover
   wait setup failures, queued and already signaled waits, binary replacement

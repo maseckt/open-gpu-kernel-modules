@@ -101,6 +101,32 @@ def pressure():
             + "    return status;\n}\n")
 
 
+def imports():
+    ko = ROOT / "kernel-open/nvidia"
+    dma = ko / "nv-dma.c"
+    osmem = (ROOT / "src/nvidia/arch/nvalloc/unix/src/osmemdesc.c").read_text()
+    kapi = (ROOT / "src/nvidia-modeset/kapi/src/nvkms-kapi.c").read_text()
+    helper = osmem.split("_createMemdescFromDmaBufSgtHelper\n", 1)[1]
+    dmabuf = ko / "nv-dmabuf.c"
+    size_types = []
+    for path in ("FileHandle", "DmaBufPtr"):
+        body = osmem.split("osCreateOsDescriptorFrom" + path + "\n", 1)[1]
+        size_types.append(body.split(" size = 0;", 1)[0].split()[-1])
+    return (function(dma, "static NV_STATUS nv_load_dma_map_scatterlist(")
+            + function(dma, "static NV_STATUS nv_dma_map_scatterlist(")
+            + function(ko / "nv.c", "NV_STATUS NV_API_CALL nv_register_sgt(")
+            + function(dmabuf, "NV_STATUS NV_API_CALL nv_dma_import_dma_buf\n")
+            + function(dmabuf, "NV_STATUS NV_API_CALL nv_dma_import_from_fd\n")
+            + function(dmabuf, "void NV_API_CALL nv_dma_release_dma_buf\n")
+            + f"typedef {size_types[0]} fd_size_t;\ntypedef {size_types[1]} ptr_size_t;\n"
+            + "static NV_STATUS pages(" + section(helper, "    NvU", "    MEMORY_DESCRIPTOR **ppMemDesc,")
+            + "    NvU64 *pages_out) {\n    NvU64 osPageCount;\n"
+            + section(helper, "    // Align size up", "    NV_ASSERT((pMemDataReleaseCallback")
+            + "    *pages_out=osPageCount; return NV_OK;\n}\n"
+            + section(kapi, "static struct NvKmsKapiMemory*\nGetSystemMemoryHandleFromDmaBufSgtHelper",
+                      "static NvBool RmGc6BlockerRefCntAction"))
+
+
 def prime():
     ko = ROOT / "kernel-open"
     dma = ko / "nvidia/nv-dma.c"
@@ -171,6 +197,7 @@ def main():
                                      ("mapper", mapper, []),
                                      ("flips", flips, []),
                                      ("prime", prime, []),
+                                     ("imports", imports, []),
                                      ("syncobj", syncobj, []),
                                      ("syncobj", syncobj, ["-DNV_DMA_FENCE_CHAIN_ALLOC_PRESENT"]),
                                      ("pressure", pressure, ["-DNV_PRESSURE_COUNTERS=0"]),

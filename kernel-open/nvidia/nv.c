@@ -3818,14 +3818,20 @@ NV_STATUS NV_API_CALL nv_register_sgt(
                 at->page_table[j].phys_addr = phys_addr[j];
             }
         }
-        WARN_ON(j != page_count);
-
         // Setting memory flags to io and contiguous.
         at->flags.peer_io = is_peer_mmio;
         if (import_sgt->orig_nents == 1)
         {
             at->flags.contig = NV_TRUE;
         }
+    }
+
+    /* Both the DMA and physical paths must populate the full array
+     * before publishing the allocation to RM. */
+    if (j != page_count)
+    {
+        nvos_free_alloc(at);
+        return NV_ERR_INVALID_STATE;
     }
 
     /*
