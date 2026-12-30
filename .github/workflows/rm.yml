@@ -50,6 +50,10 @@ jobs:
         run: python3 tests/experimental/run.py
       - name: Selected kakra series regressions
         run: python3 tests/kakra/run.py
+      - name: System allocation paths
+        run: |
+          python3 tests/kakra/alloc.py .
+          python3 tests/kakra/retry.py .
       - name: Replay against requested NVIDIA release
         if: github.event_name == 'workflow_dispatch' && inputs.nvidia_tag != ''
         env:

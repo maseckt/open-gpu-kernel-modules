@@ -42,6 +42,22 @@ patch headers. The patches in this table also credit Claude Opus 5.5 as co-autho
 These are source changes under evaluation. No new VRAM reserves, allocation
 backoff, mapping recovery policy or scanout fallback are enabled here.
 
+### Host allocation changes
+
+Source: the same pinned kakra export. These paths operate on system RAM.
+Rebuild RM and kernel interfaces together: `nv_alloc_pages` gains a
+`fail_fast` argument. These changes apply with tracing disabled.
+
+| Export | Author | Scope |
+| --- | --- | --- |
+| 0007 | Jialin Wang, [NVIDIA #1383](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1383) | Use matching `nv_vmalloc` and `nv_vfree` for allocation tables at or above `PMD_SIZE`. |
+| 0072, 0073 (partial) | Kai Krakow, co-author Claude Opus 5.5 | Restrict `__GFP_NORETRY` to discontiguous high-order allocations with a smaller-page retry. Exclude scanout carveouts. Keep the existing MMU path. |
+| 0077, 0078 | Kai Krakow, co-author Claude Opus 5.5 | Avoid direct reclaim for intermediate kmalloc attempts with a vmalloc fallback. Return zeroed `os_alloc_mem` storage. |
+
+`tests/kakra/alloc.py` and `tests/kakra/retry.py` exercise extracted
+allocator paths with stubbed kernel calls. They check routing, zeroing,
+failure cleanup and GFP flags. They do not measure allocation latency.
+
 ### DMA lifecycle: diagnostic adaptation of 0151–0156
 
 The same kakra export credits veldenb via gulafaran for 0151–0153 and

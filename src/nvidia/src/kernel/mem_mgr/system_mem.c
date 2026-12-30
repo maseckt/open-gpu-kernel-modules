@@ -523,6 +523,12 @@ sysmemConstruct_IMPL
         pAllocData->limit = sizeOut - 1;
     }
 
+        // Only ordinary discontiguous requests can retry with smaller pages.
+        // The carveout cleanup below ends the retry loop.
+        if (bRetry && !bScanoutCarveoutAllocated &&
+            !memdescGetContiguity(pMemDesc, AT_CPU))
+            memdescSetFlag(pMemDesc, MEMDESC_FLAGS_ALLOC_FAIL_FAST, NV_TRUE);
+
         memdescTagAlloc(rmStatus, NV_FB_ALLOC_RM_INTERNAL_OWNER_UNNAMED_TAG_132, pMemDesc);
         if (rmStatus != NV_OK)
         {
