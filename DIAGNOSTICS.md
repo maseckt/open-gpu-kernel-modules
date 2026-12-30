@@ -101,6 +101,13 @@ holds those pages until all accepted GPU work finishes remains unverified.
   alternate scan implementations, `unexpected` counts permitted scans
   returning a status other than OK, NO_MEMORY or IN_USE. Do not infer
   callback success or ownership from a zero-initialized field.
+- `VA remove miss` records a failed lookup of the first VA in the GVAS block.
+  `DMA unwind` records cleanup after local DMA programming. `registered=0`
+  means local registration failed; `registered=1` means a later step failed.
+  `status` is the original error and `free` is the DMA cleanup result. `src`
+  and `len` are the original request, before any peer translation or rounding.
+  Each site reports the first 32 occurrences. A shared VAS and VA alone do
+  not establish identity across address reuse, or prove hardware state.
 - `DMA lineage` compares stored flag words when a previous mapping exists.
   `halFlags` includes local reuse forcing. `VA map rejected` describes
   decoded update inputs. A rejected request cannot establish the old

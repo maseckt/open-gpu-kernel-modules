@@ -1522,9 +1522,21 @@ done:
 
             if (bDmaMapProgrammed)
             {
-                dmaFreeMap(pGpu, pDma, pVas,
-                           pVirtualMemory, pDmaMappingInfo,
-                           DRF_DEF(OS47, _FLAGS, _DEFER_TLB_INVALIDATION, _FALSE));
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+                static PORT_ATOMIC NvU32 reports;
+                NV_STATUS freeStatus =
+#endif
+                    dmaFreeMap(pGpu, pDma, pVas,
+                               pVirtualMemory, pDmaMappingInfo,
+                               DRF_DEF(OS47, _FLAGS, _DEFER_TLB_INVALIDATION, _FALSE));
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+                if (portAtomicIncrementU32(&reports) <= 32U)
+                    NV_PRINTF(LEVEL_WARNING, "DMA unwind: client=%x mapper=%x vas=%u id=%u va=%llx src=%llx len=%llx registered=%u status=%x free=%x\n",
+                              hClient, hVirtualMem, pVas ? pVas->vasUniqueId : 0U,
+                              pDmaMappingInfo->trace.serial, pDmaMappingInfo->DmaOffset,
+                              pDmaMappingInfo->trace.originOffset, pDmaMappingInfo->trace.originLength,
+                              (NvU32)bDmaMappingRegistered, status, freeStatus);
+#endif
             }
 
             if (pDmaMappingInfo->pMemDesc != NULL && bIsIndirectPeer)

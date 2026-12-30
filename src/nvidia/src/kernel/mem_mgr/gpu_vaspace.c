@@ -4185,6 +4185,15 @@ _gvaspaceMappingRemove
 
     // Search for existing mapping.
     status = btreeSearch(vaLo, &pMapNode, pVASBlock->pMapTree);
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+    if (status != NV_OK)
+    {
+        static PORT_ATOMIC NvU32 reports;
+        if (portAtomicIncrementU32(&reports) <= 32U)
+            NV_PRINTF(LEVEL_WARNING, "VA remove miss: vas=%u request=%llx-%llx status=%x\n",
+                      staticCast(pGVAS, OBJVASPACE)->vasUniqueId, vaLo, vaHi, status);
+    }
+#endif
     NV_ASSERT_OR_RETURN(NV_OK == status, status);
 
     if (pMapNode->keyStart != vaLo ||
