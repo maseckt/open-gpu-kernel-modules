@@ -6,6 +6,9 @@ Clang under ASan and UBSan. It checks:
 
 - Static BAR1 ownership and the complete reuse map/unmap routines with
   allocator faults, shared references, two contexts and untracked ranges.
+- MemoryMapper constructor tail: success, worker allocation failure, lock
+  creation failure and dependency failure after lock creation. The test
+  checks resource ownership before any work is queued.
 - CE completion teardown order, skipped registration and allocation/control
   failures. Engine tests cover missing or redirected notifier lookups,
   allocation failure, ordinary events and removal during simulated delivery.

@@ -101,6 +101,11 @@ def pressure():
             + "    return status;\n}\n")
 
 
+def mapper():
+    path = RM / "kernel/gpu/mem_mgr/mem_mapper.c"
+    return function(path, "    pMemoryMapper->pWorkerParams = portMemAllocNonPaged(")
+
+
 def events():
     path = RM / "kernel/rmapi/event_notification.c"
     text = path.read_text()
@@ -136,6 +141,7 @@ def main():
         for name, extract, flags in (("bar", bar, []), ("waiters", waiters, []),
                                      ("events", events, ["-pthread"]),
                                      ("ce", ce, []),
+                                     ("mapper", mapper, []),
                                      ("pressure", pressure, ["-DNV_PRESSURE_COUNTERS=0"]),
                                      ("pressure", pressure, ["-DNV_PRESSURE_COUNTERS=1"]),
                                      ("retries", retries, []),

@@ -429,10 +429,11 @@ memmapperConstruct_IMPL
     NV_CHECK_TRUE_OR_GOTO(status, LEVEL_ERROR, pMemoryMapper->pSemSurf != NULL, NV_ERR_INVALID_ARGUMENT, failed);
 
     pMemoryMapper->pWorkerParams = portMemAllocNonPaged(sizeof(*pMemoryMapper->pWorkerParams));
+    NV_CHECK_TRUE_OR_GOTO(status, LEVEL_ERROR, pMemoryMapper->pWorkerParams != NULL, NV_ERR_NO_MEMORY, failed);
     pMemoryMapper->pWorkerParams->pMemoryMapper = pMemoryMapper;
     pMemoryMapper->pWorkerParams->numRefs = 1;
     pMemoryMapper->pWorkerParams->pLock = portSyncRwLockCreate(portMemAllocatorGetGlobalNonPaged());
-    NV_CHECK_TRUE_OR_GOTO(status, LEVEL_ERROR, pMemoryMapper->pWorkerParams != NULL, NV_ERR_NO_MEMORY, failed);
+    NV_CHECK_TRUE_OR_GOTO(status, LEVEL_ERROR, pMemoryMapper->pWorkerParams->pLock != NULL, NV_ERR_NO_MEMORY, failed);
 
     pMemoryMapper->semaphoreCallback.func = memmapperSemaphoreEventCallback;
     pMemoryMapper->semaphoreCallback.arg  = pMemoryMapper;
@@ -454,6 +455,8 @@ failed:
         }
 
         portMemFree(pMemoryMapper->pOperationQueue);
+        if (pMemoryMapper->pWorkerParams != NULL && pMemoryMapper->pWorkerParams->pLock != NULL)
+            portSyncRwLockDestroy(pMemoryMapper->pWorkerParams->pLock);
         portMemFree(pMemoryMapper->pWorkerParams);
     }
 
