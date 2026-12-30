@@ -1,7 +1,9 @@
 # 620.85.02 pressure diagnostics
 
-Experimental branch sharing the `kakra-620` base at `68e737e2` and the
-host allocation changes from `26dadcbc`. See [PATCHES.md](PATCHES.md)
+Development continues on `diagnostics-620`. The `kakra-620-archive` tag
+preserves the former branch tip at `26dadcbc`. Both lines share the base
+at `68e737e2`; `58d36a5f` carries the host allocation changes from
+`26dadcbc` into this branch. See [PATCHES.md](PATCHES.md)
 for the original authors, kakra export numbers and local adaptations. The
 additional reporting and scrub changes on this branch are downstream work.
 Host tests use extracted code and simulated hardware. GPU validation is pending.
@@ -14,7 +16,7 @@ they include process and thread IDs, handles and GPU virtual addresses.
 
 ## Host memory experiments
 
-The allocation changes shared with `kakra-620` apply even with tracing
+The allocation changes from `26dadcbc` apply even with tracing
 disabled. The following **load-time parameters default to zero**. They
 control host RAM. None changes the VRAM budget.
 
