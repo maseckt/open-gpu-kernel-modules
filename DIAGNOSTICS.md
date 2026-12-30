@@ -11,6 +11,16 @@ signatures. `NV_VA_HISTORY=1` enables the optional `nvidia:nvidia_va`
 tracepoint in kernel-open. Both are off by default. Keep captures private:
 they include process and thread IDs, handles and GPU virtual addresses.
 
+## Experimental scrub changes
+
+The scrub changes also apply with tracing disabled. A completion confirmed
+on the timeout recheck must transfer the completed entries. A submission
+failure stops the batch and returns its error while the caller consumes
+prior completions. The host tests cover ring wrap, partial submissions,
+two batches and five PMA call sites. They model rejection before hardware
+acceptance. Asynchronous failures after acceptance, concurrent scrubber
+invalidation and NUMA teardown still need hardware testing.
+
 ## Reading reports
 
 - Pair `PMA search` and `PMA retry` by module lifetime, bucket, report and

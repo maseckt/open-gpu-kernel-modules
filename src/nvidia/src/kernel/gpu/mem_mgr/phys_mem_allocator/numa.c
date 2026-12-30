@@ -268,15 +268,15 @@ NV_STATUS _pmaNumaAllocateRange
             NvU64 count;
             NvU32 flags = 0;
 
-            if ((status = scrubSubmitPages(pPma->pScrubObj, (NvU32)actualSize, &gpaPhysAddr,
-                                           1, &pPmaScrubList, &count, flags)) != NV_OK)
+            status = scrubSubmitPages(pPma->pScrubObj, (NvU32)actualSize, &gpaPhysAddr,
+                                      1, &pPmaScrubList, &count, flags);
+            if (count > 0)
+                _pmaClearScrubBit(pPma, pPmaScrubList, count);
+            if (status != NV_OK)
             {
                 status = NV_ERR_INSUFFICIENT_RESOURCES;
                 goto scrub_exit;
             }
-
-            if (count > 0)
-                _pmaClearScrubBit(pPma, pPmaScrubList, count);
 
             if ((status = _pmaCheckScrubbedPages(pPma, actualSize, &gpaPhysAddr, 1)) != NV_OK)
             {
@@ -431,15 +431,15 @@ static NV_STATUS _pmaNumaAllocatePages
         NvU64 count;
         NvU32 flags = 0;
 
-        if ((status = scrubSubmitPages(pPma->pScrubObj, pageSize, pPages,
-                                       i, &pPmaScrubList, &count, flags)) != NV_OK)
+        status = scrubSubmitPages(pPma->pScrubObj, pageSize, pPages,
+                                  i, &pPmaScrubList, &count, flags);
+        if (count > 0)
+            _pmaClearScrubBit(pPma, pPmaScrubList, count);
+        if (status != NV_OK)
         {
             status = NV_ERR_INSUFFICIENT_RESOURCES;
             goto scrub_exit;
         }
-
-        if (count > 0)
-            _pmaClearScrubBit(pPma, pPmaScrubList, count);
 
         if ((status = _pmaCheckScrubbedPages(pPma, pageSize, pPages, (NvU32)i)) != NV_OK)
         {

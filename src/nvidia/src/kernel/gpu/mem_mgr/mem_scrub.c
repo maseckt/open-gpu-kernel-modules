@@ -74,8 +74,9 @@ static NvU32     _scrubMemory(OBJMEMSCRUB  *pScrubber, RmPhysAddr base, NvU64 si
                               NvU32 dstCpuCacheAttrib, NvU32 freeToken, NvU32 flags);
 static NV_STATUS _scrubWaitAndSave(OBJMEMSCRUB *pScrubber, PSCRUB_NODE pList, NvLength  itemsToSave SCRUB_TRACE_ARG(SCRUB_TRACE *pTrace));
 static NvU64     _scrubGetFreeEntries(OBJMEMSCRUB *pScrubber);
-static NvU64     _scrubCheckAndSubmit(OBJMEMSCRUB *pScrubber, NvU64 pageCount, PSCRUB_NODE  pList,
-                                   PSCRUB_NODE pScrubListCopy, NvLength  pagesToScrubCheck, NvU32 flags);
+static NV_STATUS _scrubCheckAndSubmit(OBJMEMSCRUB *pScrubber, NvU64 pageCount, PSCRUB_NODE pList,
+                                      PSCRUB_NODE pScrubListCopy, NvLength pagesToScrubCheck,
+                                      NvU32 flags, NvU64 *pSubmitted);
 static void   _scrubCopyListItems(OBJMEMSCRUB *pScrubber, PSCRUB_NODE pList, NvLength itemsToSave);
 
 static NV_STATUS _scrubCheckLocked(OBJMEMSCRUB  *pScrubber, PSCRUB_NODE *ppList, NvU64 *pSize);
@@ -398,7 +399,7 @@ scrubCheck
  * @param[out] ppList     SCRUB_NODE double pointer to hand off the list
  * @param[out] pSize      NvU64 pointer to store the size
  *
- * @returns NV_OK on success, NV_ERR_GENERIC on HW Failure
+ * @returns Submission status. Consume and free any returned completions even on error.
  */
 NV_STATUS
 scrubSubmitPages
@@ -468,31 +469,37 @@ scrubSubmitPages
                 scrubCount        = scrubListSize;
             }
 
-            numFinished = _scrubCheckAndSubmit(pScrubber, scrubCount,
-                                               &pScrubList[totalSubmitted],
-                                               &pScrubListCopy[curPagesSaved],
-                                               pagesToScrubCheck,
-                                               flags);
-
+            NvU64 previousSeen = pScrubber->lastSeenIdByClient;
+            status = _scrubCheckAndSubmit(pScrubber, scrubCount,
+                                          &pScrubList[totalSubmitted],
+                                          &pScrubListCopy[curPagesSaved],
+                                          pagesToScrubCheck, flags, &numFinished);
+            // Only the queue transfer advances this cursor under the scrubber mutex.
+            curPagesSaved += pScrubber->lastSeenIdByClient - previousSeen;
             scrubListSize     -= numFinished;
-            curPagesSaved     += pagesToScrubCheck;
             totalSubmitted    += numFinished;
+            if (status != NV_OK)
+                break;
             freeEntriesInList  = _scrubGetFreeEntries(pScrubber);
         }
 
-        *ppList = pScrubListCopy;
+        if (curPagesSaved != 0)
+            *ppList = pScrubListCopy;
         *pSize  = curPagesSaved;
     }
     else
     {
-        totalSubmitted = _scrubCheckAndSubmit(pScrubber, scrubListSize,
-                                              pScrubList, NULL, 0, flags);
+        status = _scrubCheckAndSubmit(pScrubber, scrubListSize,
+                                      pScrubList, NULL, 0, flags, &totalSubmitted);
         *ppList = NULL;
         *pSize  = 0;
     }
 
 cleanup:
     portSyncMutexRelease(pScrubber->pScrubberMutex);
+
+    if (pScrubListCopy != NULL && curPagesSaved == 0)
+        portMemFree(pScrubListCopy);
 
     if (pScrubList != NULL)
     {
@@ -723,9 +730,10 @@ _scrubCopyListItems
  *  @param[in]  pList               pointer will store the return check array
  *  @param[in]  pScrubListCopy      List where pages are saved
  *  @param[in]  pagesToScrubCheck   How many pages will need to be saved
- *  @returns the number of work successfully submitted, else 0
+ *  @param[out] pSubmitted Number of accepted entries, including on failure.
+ *  @returns Status of the wait or submission.
  */
-static NvU64
+static NV_STATUS
 _scrubCheckAndSubmit
 (
     OBJMEMSCRUB *pScrubber,
@@ -733,12 +741,13 @@ _scrubCheckAndSubmit
     PSCRUB_NODE  pList,
     PSCRUB_NODE  pScrubListCopy,
     NvLength     pagesToScrubCheck,
-    NvU32        flags
+    NvU32        flags,
+    NvU64       *pSubmitted
 )
 {
     NvU64     iter = 0;
     NvU64     newId;
-    NV_STATUS status;
+    NV_STATUS status = NV_ERR_GENERIC;
 
     if (pScrubListCopy == NULL && pagesToScrubCheck != 0)
     {
@@ -781,10 +790,9 @@ _scrubCheckAndSubmit
         _scrubCheckProgress(pScrubber);
     }
 
-    return iter;
 exit:
-    return 0;
-
+    *pSubmitted = iter;
+    return status;
 }
 
 /**
@@ -912,7 +920,9 @@ _scrubWaitAndSave
 #endif
                     status = NV_OK;
                 }
-                goto done;
+                if (status != NV_OK)
+                    goto done;
+                break; // Completion confirmed; transfer the entries below.
             }
         }
     }

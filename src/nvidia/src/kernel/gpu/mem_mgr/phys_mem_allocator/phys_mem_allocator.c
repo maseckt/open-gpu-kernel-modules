@@ -1616,18 +1616,14 @@ pmaFreePages
         PSCRUB_NODE pPmaScrubList = NULL;
         NvU64 count;
 
-        if (scrubSubmitPages(pPma->pScrubObj, size, pPages, pageCount,
-                             &pPmaScrubList, &count, scrubFlags) == NV_OK)
-        {
-            if (count > 0)
-            {
-                _pmaClearScrubBit(pPma, pPmaScrubList, count);
-            }
-        }
-        else
+        NV_STATUS submitStatus = scrubSubmitPages(pPma->pScrubObj, size, pPages, pageCount,
+                                                  &pPmaScrubList, &count, scrubFlags);
+        if (submitStatus != NV_OK)
         {
             portAtomicSetSize(&pPma->scrubberValid, PMA_SCRUBBER_INVALID);
         }
+        if (count > 0)
+            _pmaClearScrubBit(pPma, pPmaScrubList, count);
 
         // Free the actual list, although allocated by objscrub
         portMemFree(pPmaScrubList);

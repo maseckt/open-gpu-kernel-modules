@@ -43,6 +43,8 @@ NV_STATUS scrubCheck(OBJMEMSCRUB *pScrubber, PSCRUB_NODE *ppList, NvU64 *size)
 NV_STATUS scrubSubmitPages(OBJMEMSCRUB *pScrubber, NvU64 chunkSize, NvU64* pages,
                            NvU64 pageCount, PSCRUB_NODE *ppList, NvU64 *size, NvU32 flags)
 {
+    *ppList = NULL;
+    *size = 0;
     return NV_OK;
 }
 
@@ -478,15 +480,16 @@ _pmaEvictContiguous
 
             // Localized not supported on NUMA yet
 
-            if ((status = scrubSubmitPages(pPma->pScrubObj, (NvU32)evictSize, &evictStart,
-                                           1, &pPmaScrubList, &count, flags)) != NV_OK)
+            status = scrubSubmitPages(pPma->pScrubObj, (NvU32)evictSize, &evictStart,
+                                      1, &pPmaScrubList, &count, flags);
+            if (count > 0)
+                _pmaClearScrubBit(pPma, pPmaScrubList, count);
+            if (status != NV_OK)
             {
                 status = NV_ERR_INSUFFICIENT_RESOURCES;
                 goto scrub_exit;
             }
 
-            if (count > 0)
-                _pmaClearScrubBit(pPma, pPmaScrubList, count);
         }
 
         if ((status = _pmaCheckScrubbedPages(pPma, evictSize, &evictStart, 1)) != NV_OK)
@@ -618,10 +621,9 @@ _pmaEvictPages
         // Don't need to mark ATTRIB_SCRUBBING to protect the pages because they are already pinned
         status = scrubSubmitPages(pPma->pScrubObj, pageSize, evictPages,
                                   (NvU32)evictPageCount, &pPmaScrubList, &count, flags);
-        NV_ASSERT_OR_GOTO((status == NV_OK), scrub_exit);
-
         if (count > 0)
             _pmaClearScrubBit(pPma, pPmaScrubList, count);
+        NV_ASSERT_OR_GOTO((status == NV_OK), scrub_exit);
 
         // Wait for our scrubbing to complete
        status = _pmaCheckScrubbedPages(pPma, pageSize, evictPages, (NvU32)evictPageCount);

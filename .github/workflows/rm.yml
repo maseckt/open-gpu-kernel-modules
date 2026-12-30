@@ -55,6 +55,7 @@ jobs:
           python3 tests/pressure/deferred.py
           python3 tests/pressure/attrs.py .
           python3 tests/pressure/lineage.py .
+          python3 tests/pressure/scrub.py
           python3 tools/va/wire.py
           python3 -m unittest discover -s tools/va
       - name: Replay against requested NVIDIA release

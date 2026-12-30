@@ -159,7 +159,7 @@ NV_STATUS scrubCheck(OBJMEMSCRUB *pScrubber, PSCRUB_NODE *ppList, NvU64 *size);
  * @param[out] ppList     SCRUB_NODE double pointer to hand off the list
  * @param[out] pSize      NvU64 pointer to store the size
  *
- * @returns NV_OK on success, NV_ERR_GENERIC on HW Failure
+ * @returns Submission status. Consume and free any returned completions even on error.
  */
 
 NV_STATUS scrubSubmitPages(OBJMEMSCRUB *pScrubber, NvU64 chunkSize, NvU64* pages,
