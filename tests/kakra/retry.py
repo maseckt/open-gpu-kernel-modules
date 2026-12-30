@@ -27,23 +27,27 @@ code=r'''
 #define memdescGetContiguity(d,a) ((d)->flags.contig)
 #define memdescSetFlag(d,f,v) ((d)->flags.fail_fast=(v))
 #define NV_TRUE 1
+#define RS_PRIV_LEVEL_KERNEL 1
+#define FLD_TEST_DRF(n,a,f,v,x) ((x)&(1U<<24))
 struct device {unsigned *dma_mask;};
 typedef struct {unsigned force_dma32_alloc;} nv_state_t;
 typedef struct {struct device *dev;unsigned order;struct {unsigned zeroed,node,fail_fast,contig;}flags;} nv_alloc_t;
 '''+mask+r'''
 int main(void){
     unsigned wrong=0;
-    for(unsigned b=0;b<256;b++){
+    for(unsigned b=0;b<1024;b++){
+        struct {struct {unsigned privLevel;} secInfo;} ctx={{!!(b&256)}},*pCallContext=&ctx;
+        struct {unsigned attr2;} data={(b&512)?(1U<<24):0},*pAllocData=&data;
         unsigned bRetry=b&1,bScanoutCarveoutAllocated=b&2;
         nv_state_t nv={b&4};
-        nv_alloc_t a={.order=(b>>6),.flags={b&8,b&16,0,b&32}},*pMemDesc=&a;
+        nv_alloc_t a={.order=(b>>6)&3,.flags={b&8,b&16,0,b&32}},*pMemDesc=&a;
         '''+gate+r'''
-        unsigned want=bRetry && !bScanoutCarveoutAllocated && !a.flags.contig && a.order;
+        unsigned want=(bRetry || (b&768)==768) && !bScanoutCarveoutAllocated && !a.flags.contig && a.order;
         unsigned f=nv_compute_gfp_mask(&nv,&a);
         assert((f&~12U)==(1|16|(nv.force_dma32_alloc?2:0)|(a.flags.zeroed?32:0)|(a.flags.node?64:0)|(a.order?128:0)));
         wrong+=(f&12)!=(want?8:4);
     }
-    printf("wrong retry policy %u/256\n",wrong);
+    printf("wrong retry policy %u/1024\n",wrong);
     return !!wrong;
 }
 '''

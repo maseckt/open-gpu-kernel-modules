@@ -523,9 +523,13 @@ sysmemConstruct_IMPL
         pAllocData->limit = sizeOut - 1;
     }
 
-        // Only ordinary discontiguous requests can retry with smaller pages.
-        // The carveout cleanup below ends the retry loop.
-        if (bRetry && !bScanoutCarveoutAllocated &&
+        // UVM retries its first big-page sysmem request on NV_ERR_NO_MEMORY.
+        // Only trust this hint from kernel clients. Preserve the local retry
+        // policy and exclude carveouts and contiguous allocations in both cases.
+        if ((bRetry ||
+             (pCallContext->secInfo.privLevel >= RS_PRIV_LEVEL_KERNEL &&
+              FLD_TEST_DRF(OS32, _ATTR2, _FAIL_FAST, _YES, pAllocData->attr2))) &&
+            !bScanoutCarveoutAllocated &&
             !memdescGetContiguity(pMemDesc, AT_CPU))
             memdescSetFlag(pMemDesc, MEMDESC_FLAGS_ALLOC_FAIL_FAST, NV_TRUE);
 
