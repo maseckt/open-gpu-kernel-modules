@@ -170,6 +170,7 @@
 #include <linux/memory.h>
 
 #include <linux/workqueue.h>        /* workqueue                        */
+#include <linux/llist.h>            /* llist                            */
 #include "nv-kthread-q.h"           /* kthread based queue              */
 #include <linux/efi.h>              /* efi_enabled                      */
 #include <linux/fb.h>               /* fb_info struct                   */
@@ -973,8 +974,10 @@ typedef struct nv_alloc_s {
         NvBool carveout    : 1;
         NvBool pool        : 1;
         NvBool fail_fast   : 1;
+        NvBool blocks      : 1;
     } flags;
     unsigned int   cache_type;
+    NvU8           sysmem_kind;         /* 1 + nv_sysmem_kind_t while counted in /proc/driver/nvidia/sysmem, else 0 */
     unsigned int   num_pages;
     unsigned int   order;
     unsigned int   size;
@@ -987,6 +990,7 @@ typedef struct nv_alloc_s {
     struct sg_table *import_sgt;
     dma_addr_t     dma_handle;          /* dma handle used by dma_alloc_coherent(), dma_free_coherent() */
     nv_linux_mm_free_work_t *accounting_mm_work;
+    struct llist_node deferred_free_node; /* nv_free_pages() worker list */
 } nv_alloc_t;
 
 /**

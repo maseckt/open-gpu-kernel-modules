@@ -51,7 +51,12 @@
     X(GEM_SYSMEM_ALLOC_OK, gem_sysmem_alloc_ok) \
     X(GEM_SYSMEM_ALLOC_FAIL, gem_sysmem_alloc_fail) \
     X(GEM_SYSMEM_HANDLE_OK, gem_sysmem_handle_ok) \
-    X(GEM_ALLOC_FAIL, gem_alloc_fail)
+    X(GEM_ALLOC_FAIL, gem_alloc_fail) \
+    X(SYSMEM_BLOCK, sysmem_block) \
+    X(SYSMEM_BLOCK_FALLBACK, sysmem_block_fallback) \
+    X(SYSMEM_BLOCK_RESERVE, sysmem_block_reserve) \
+    X(SYSMEM_BLOCK_TAIL, sysmem_block_tail) \
+    X(PAGE_POOL_TRIM, page_pool_trim)
 
 #define NV_FIX_LIST(X) \
     X(SEMSURF_WAITER_KEPT, semsurf_waiter_kept) \

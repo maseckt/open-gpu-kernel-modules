@@ -62,6 +62,15 @@ jobs:
         run: |
           python3 tests/kakra/alloc.py .
           python3 tests/kakra/retry.py .
+      - name: GEM reports and experimental system memory paths
+        run: |
+          python3 tests/pressure/gem.py .
+          python3 tests/pressure/free_worker.py .
+          python3 tests/pressure/blocks.py .
+          python3 tests/pressure/cache_ranges.py .
+          python3 tests/pressure/trim.py .
+          python3 tests/pressure/reserve.py .
+          python3 tests/pressure/tail.py .
       - name: Replay against requested NVIDIA release
         if: github.event_name == 'workflow_dispatch' && inputs.nvidia_tag != ''
         env:

@@ -158,6 +158,9 @@ struct nv_drm_device {
     struct work_struct display_event_work;
     struct nv_drm_display_events *display_events;
     atomic_t enable_event_handling;
+#if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
+    atomic_t gem_nvkms_free_count;
+#endif
 
     /**
      * @flip_event_wq:

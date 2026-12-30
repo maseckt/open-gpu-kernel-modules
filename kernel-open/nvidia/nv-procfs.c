@@ -245,6 +245,14 @@ nv_procfs_read_version(
 NV_DEFINE_SINGLE_NVRM_PROCFS_FILE(version);
 
 #if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+// Pool lifetime is protected by nv_page_pools_lock, including module init.
+static int nv_procfs_read_sysmem(struct seq_file *s, void *v)
+{
+    nv_show_sysmem(s);
+    return 0;
+}
+NV_DEFINE_SINGLE_PROCFS_FILE_READ_ONLY_WITHOUT_LOCK(sysmem);
+
 #define NV_PRESSURE_NAME(id, name) [NV_VRAM_PRESSURE_##id] = #name,
 static const char * const nv_pressure_names[] = {
     NV_PRESSURE_LIST(NV_PRESSURE_NAME)
@@ -1464,6 +1472,7 @@ int nv_procfs_init(void)
     /* Optional diagnostics must not prevent driver initialization. */
     NV_CREATE_PROC_FILE("vram_pressure", proc_nvidia, vram_pressure, NULL);
     NV_CREATE_PROC_FILE("fix_hits", proc_nvidia, fix_hits, NULL);
+    NV_CREATE_PROC_FILE("sysmem", proc_nvidia, sysmem, NULL);
 #endif
     proc_nvidia_gpus = NV_CREATE_PROC_DIR("gpus", proc_nvidia);
     if (!proc_nvidia_gpus)

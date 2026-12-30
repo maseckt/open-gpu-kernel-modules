@@ -58,6 +58,24 @@ Rebuild RM and kernel interfaces together: `nv_alloc_pages` gains a
 allocator paths with stubbed kernel calls. They check routing, zeroing,
 failure cleanup and GFP flags. They do not measure allocation latency.
 
+### Diagnostics branch: additional host memory experiments
+
+These are downstream adaptations of the same kakra export. The listed
+patches credit Claude Opus 5.5 as co-author. See [DIAGNOSTICS.md](DIAGNOSTICS.md)
+for defaults, test limits and counter semantics.
+
+| Export | Author | Local scope |
+| --- | --- | --- |
+| 0042–0043 | Tom Englund | Separate opt-ins for deferred frees and uncached pools. Restore only the uncached prefix on acquisition failure, then unwind acquired groups directly. |
+| 0044 | Kai Krakow | Reserve pool capacity before metadata allocation. Use multiplication for signed page deltas. |
+| 0150 (partial) | Kai Krakow | Sample GEM destruction activity. Local tracing adds file ID, compressibility and final status to evaluate 0071 and 0115–0118, including Tom Englund's 0118. No backoff or compression retry. |
+| 0199–0201 | Kai Krakow | Optional block allocation, aligned cache type changes and system memory reporting. Exclude carveout, aliased, coherent and compound requests from block splitting. Gate usage gauges on pressure counters. |
+| 0202 | Kai Krakow | Optional idle trimming. Revalidate demand and available budget before detaching the list and after sorting. Return selected entries if the snapshot changed. |
+| 0203, 0206 (partial) | Kai Krakow | Optional buddy reserve and single-block tails. Preserve pending retry deadlines and share the swap path across orders. No CMA growth. |
+
+0204, 0205 and 0207 are excluded. CMA and arena ownership would require
+separate rollback paths and memory accounting review.
+
 ### DMA lifecycle: diagnostic adaptation of 0151–0156
 
 The same kakra export credits veldenb via gulafaran for 0151–0153 and

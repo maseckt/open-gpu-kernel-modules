@@ -25,8 +25,74 @@
 #include "nv.h"
 #include "nv-linux.h"
 #include "nv-reg.h"
+#include "nv-vram-pressure.h"
+
+#include <linux/sort.h>
 
 extern NvU32 NVreg_EnableSystemMemoryPools;
+
+/*
+ * Uncached and write-combined allocations change the page attributes of the
+ * kernel mapping on alloc and free, a TLB shootdown on every CPU each time.
+ * Keep their pages in separate pools that leave them uncached, so reuse
+ * skips both changes.
+ */
+#if defined(NV_SET_PAGES_ARRAY_UC_PRESENT) && !defined(NV_SET_MEMORY_ARRAY_UC_PRESENT)
+#define NV_UNCACHED_POOL_SUPPORTED 1
+#else
+#define NV_UNCACHED_POOL_SUPPORTED 0
+#endif
+
+static unsigned int uncached_pool_max_mb;
+module_param(uncached_pool_max_mb, uint, 0444);
+MODULE_PARM_DESC(uncached_pool_max_mb,
+                 "MiB of uncached and write-combined system memory kept uncached "
+                 "for reuse after free (0 disables).");
+
+static atomic_long_t nv_uncached_pool_pages = ATOMIC_LONG_INIT(0);
+
+/*
+ * Large order-0 allocations take whole pageblocks first and split them into
+ * order-0 pages. The pages stay together for their lifetime and merge back
+ * into a free pageblock when the allocation is freed, instead of pinning
+ * single unmovable pages into many movable pageblocks.
+ */
+#define NV_SYSMEM_BLOCK_ORDER pageblock_order
+#define NV_SYSMEM_BLOCK_PAGES (1U << NV_SYSMEM_BLOCK_ORDER)
+
+static bool sysmem_blocks;
+module_param(sysmem_blocks, bool, 0444);
+MODULE_PARM_DESC(sysmem_blocks, "Try whole pageblocks for eligible order-0 sysmem (default off).");
+
+static inline int nv_set_page_range_memory_type(
+    struct page *page,
+    NvU32 num_pages,
+    NvBool bCached
+)
+{
+#if defined(NV_SET_MEMORY_UC_PRESENT)
+    unsigned long addr = (unsigned long)page_address(page);
+    if (bCached)
+    {
+        return set_memory_wb(addr, num_pages);
+    }
+    else
+    {
+        return set_memory_uc(addr, num_pages);
+    }
+#elif defined(NV_SET_PAGES_UC_PRESENT)
+    if (bCached)
+    {
+        return set_pages_wb(page, num_pages);
+    }
+    else
+    {
+        return set_pages_uc(page, num_pages);
+    }
+#else
+    return -ENOSYS;
+#endif
+}
 
 static inline void nv_set_contig_memory_type(
     nvidia_pte_t *page_ptr,
@@ -34,31 +100,17 @@ static inline void nv_set_contig_memory_type(
     NvBool bCached
 )
 {
-#if defined(NV_SET_MEMORY_UC_PRESENT)
-    struct page *page = NV_GET_PAGE_STRUCT(page_ptr->phys_addr);
-    unsigned long addr = (unsigned long)page_address(page);
-    if (bCached)
-    {
-        set_memory_wb(addr, num_pages);
-    }
-    else
-    {
-        set_memory_uc(addr, num_pages);
-    }
-#elif defined(NV_SET_PAGES_UC_PRESENT)
-    struct page *page = NV_GET_PAGE_STRUCT(page_ptr->phys_addr);
-    if (bCached)
-    {
-        set_pages_wb(page, num_pages);
-    }
-    else
-    {
-        set_pages_uc(page, num_pages);
-    }
-#endif
+    nv_set_page_range_memory_type(NV_GET_PAGE_STRUCT(page_ptr->phys_addr),
+                                  num_pages, bCached);
 }
 
-static inline void nv_set_memory_type(nv_alloc_t *at, NvBool bCached)
+// Set the caching type of page_table[first..] page by page
+static void nv_set_memory_type_pages(
+    nv_alloc_t *at,
+    NvU32 first,
+    NvU32 num_pages,
+    NvBool bCached
+)
 {
     NvU32 i;
     NV_STATUS status = NV_OK;
@@ -73,14 +125,11 @@ static inline void nv_set_memory_type(nv_alloc_t *at, NvBool bCached)
     nvidia_pte_t *page_ptr;
     struct page *page;
 
-    if (at->flags.contig)
-    {
-        nv_set_contig_memory_type(&at->page_table[0], at->num_pages, bCached);
+    if (num_pages == 0)
         return;
-    }
 
     status = os_alloc_mem((void **)&pages,
-                at->num_pages * sizeof(pages[0]));
+                num_pages * sizeof(pages[0]));
 
     if (status != NV_OK)
         pages = NULL;
@@ -92,9 +141,9 @@ static inline void nv_set_memory_type(nv_alloc_t *at, NvBool bCached)
     //
     if (pages)
     {
-        for (i = 0; i < at->num_pages; i++)
+        for (i = 0; i < num_pages; i++)
         {
-            page_ptr = &at->page_table[i];
+            page_ptr = &at->page_table[first + i];
             page = NV_GET_PAGE_STRUCT(page_ptr->phys_addr);
 #if defined(NV_SET_MEMORY_ARRAY_UC_PRESENT)
             pages[i] = (unsigned long)page_address(page);
@@ -105,20 +154,20 @@ static inline void nv_set_memory_type(nv_alloc_t *at, NvBool bCached)
 #if defined(NV_SET_MEMORY_ARRAY_UC_PRESENT)
         if (bCached)
         {
-            set_memory_array_wb(pages, at->num_pages);
+            set_memory_array_wb(pages, num_pages);
         }
         else
         {
-            set_memory_array_uc(pages, at->num_pages);
+            set_memory_array_uc(pages, num_pages);
         }
 #elif defined(NV_SET_PAGES_ARRAY_UC_PRESENT)
         if (bCached)
         {
-            set_pages_array_wb(pages, at->num_pages);
+            set_pages_array_wb(pages, num_pages);
         }
         else
         {
-            set_pages_array_uc(pages, at->num_pages);
+            set_pages_array_uc(pages, num_pages);
         }
 #endif
         os_free_mem(pages);
@@ -131,9 +180,120 @@ static inline void nv_set_memory_type(nv_alloc_t *at, NvBool bCached)
     //
     else
     {
-        for (i = 0; i < at->num_pages; i++)
-            nv_set_contig_memory_type(&at->page_table[i], 1, bCached);
+        for (i = 0; i < num_pages; i++)
+            nv_set_contig_memory_type(&at->page_table[first + i], 1, bCached);
     }
+}
+
+/*
+ * The pages of an allocation with blocks come from whole pageblocks, see
+ * NV_SYSMEM_BLOCK_ORDER, so most of them lie in physically contiguous,
+ * aligned runs. Setting the caching type page by page splits each 2 MiB
+ * page of the kernel's direct map into 4 KiB pages, also when every page
+ * of it changes: change_page_attr() only keeps a large page if one range
+ * covers all of it. The split is permanent, set_memory_wb() does not
+ * collapse the page table again. So set such runs with one range call
+ * each: a run that covers a whole aligned 2 MiB page changes the large
+ * mapping in place on the way to uncached and back to write-back.
+ *
+ * Pages outside of runs (from the page pools or from the fallback to single
+ * pages) still take the page by page path. Both directions look for runs
+ * the same way. Only the free also sees the pages from the uncached pool,
+ * which may form a run by chance. That is harmless: on x86, the PAT memtype
+ * of RAM is kept per page, so a range call reserves and frees exactly what
+ * the array calls do.
+ */
+#if defined(NV_SET_MEMORY_UC_PRESENT) || defined(NV_SET_PAGES_UC_PRESENT)
+#define NV_SET_BLOCK_MEMORY_TYPE_SUPPORTED 1
+#else
+#define NV_SET_BLOCK_MEMORY_TYPE_SUPPORTED 0
+#endif
+
+#if NV_SET_BLOCK_MEMORY_TYPE_SUPPORTED
+// Number of pages in whole aligned pageblocks contiguous from page_table[i]
+static NvU32 nv_block_run_pages(nv_alloc_t *at, NvU32 i, NvU32 end)
+{
+    const NvU64 block_size = (NvU64)NV_SYSMEM_BLOCK_PAGES << PAGE_SHIFT;
+    NvU64 phys_addr = at->page_table[i].phys_addr;
+    NvU32 run = 0;
+
+    if (phys_addr & (block_size - 1))
+        return 0;
+
+    while (end - (i + run) >= NV_SYSMEM_BLOCK_PAGES)
+    {
+        NvU32 j;
+
+        for (j = 0; j < NV_SYSMEM_BLOCK_PAGES; j++)
+        {
+            if (at->page_table[i + run + j].phys_addr !=
+                phys_addr + ((NvU64)(run + j) << PAGE_SHIFT))
+                return run;
+        }
+
+        run += NV_SYSMEM_BLOCK_PAGES;
+    }
+
+    return run;
+}
+
+static void nv_set_block_memory_type(
+    nv_alloc_t *at,
+    NvU32 first,
+    NvU32 num_pages,
+    NvBool bCached
+)
+{
+    NvU32 end = first + num_pages;
+    NvU32 pages_start = first;
+    NvU32 i = first;
+
+    while (i < end)
+    {
+        NvU32 run = nv_block_run_pages(at, i, end);
+
+        if (run == 0)
+        {
+            i++;
+            continue;
+        }
+
+        nv_set_memory_type_pages(at, pages_start, i - pages_start, bCached);
+        nv_set_contig_memory_type(&at->page_table[i], run, bCached);
+
+        i += run;
+        pages_start = i;
+    }
+
+    nv_set_memory_type_pages(at, pages_start, end - pages_start, bCached);
+}
+#endif
+
+static inline void nv_set_memory_type(
+    nv_alloc_t *at,
+    NvU32 first,
+    NvU32 num_pages,
+    NvBool bCached
+)
+{
+    if (num_pages == 0)
+        return;
+
+    if (at->flags.contig)
+    {
+        nv_set_contig_memory_type(&at->page_table[first], num_pages, bCached);
+        return;
+    }
+
+#if NV_SET_BLOCK_MEMORY_TYPE_SUPPORTED
+    if (at->flags.blocks)
+    {
+        nv_set_block_memory_type(at, first, num_pages, bCached);
+        return;
+    }
+#endif
+
+    nv_set_memory_type_pages(at, first, num_pages, bCached);
 }
 
 static NvU64 nv_max_sysmem_address;
@@ -303,7 +463,7 @@ static NV_STATUS nv_alloc_coherent_pages(
 
     if (at->cache_type != NV_MEMORY_CACHED)
     {
-        nv_set_memory_type(at, NV_FALSE);
+        nv_set_memory_type(at, 0, at->num_pages, NV_FALSE);
     }
 
     at->flags.coherent = NV_TRUE;
@@ -321,7 +481,7 @@ static void nv_free_coherent_pages(
 
     if (at->cache_type != NV_MEMORY_CACHED)
     {
-        nv_set_memory_type(at, NV_TRUE);
+        nv_set_memory_type(at, 0, at->num_pages, NV_TRUE);
     }
 
     dma_free_coherent(dev, at->num_pages * PAGE_SIZE,
@@ -347,6 +507,8 @@ typedef struct nv_page_pool_t
     unsigned long pages_owned;
     void *lock;
     struct shrinker *shrinker;
+    NvBool uncached;                    /* pages stay uncached in the pool */
+    unsigned long last_demand;          /* jiffies of the last take or put */
 
 #ifndef NV_SHRINKER_ALLOC_PRESENT
     struct shrinker _shrinker;
@@ -354,6 +516,31 @@ typedef struct nv_page_pool_t
 } nv_page_pool_t;
 
 nv_page_pool_t *sysmem_page_pools[MAX_NUMNODES][NV_MAX_PAGE_ORDER + 1];
+nv_page_pool_t *uncached_page_pools[MAX_NUMNODES][NV_MAX_PAGE_ORDER + 1];
+
+/*
+ * Serializes nv_show_page_pools() against creating and destroying the pools:
+ * the procfs file exists before the pools are created and after they are
+ * destroyed. The allocation paths do not need it, they cannot run then.
+ */
+static DEFINE_MUTEX(nv_page_pools_lock);
+
+/*
+ * OS pages allocated through nv_alloc_system_pages() and not freed yet, by
+ * their caching type, for /proc/driver/nvidia/sysmem. Pages held by the
+ * page pools are not in use and not counted here.
+ */
+typedef enum
+{
+    NV_SYSMEM_CACHED,
+    NV_SYSMEM_WC,
+    NV_SYSMEM_UC,
+    NV_SYSMEM_KINDS
+} nv_sysmem_kind_t;
+
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+static atomic_long_t nv_sysmem_used_pages[NV_SYSMEM_KINDS];
+#endif
 
 #ifdef NV_SHRINKER_ALLOC_PRESENT
 static nv_page_pool_t *nv_mem_pool_get_from_shrinker(struct shrinker *shrinker)
@@ -371,7 +558,8 @@ static void nv_mem_pool_shrinker_free(nv_page_pool_t *mem_pool)
 
 static struct shrinker *nv_mem_pool_shrinker_alloc(nv_page_pool_t *mem_pool)
 {
-    return shrinker_alloc(SHRINKER_NUMA_AWARE, "nv-sysmem-alloc-node-%d-order-%u", mem_pool->node_id, mem_pool->order);
+    return shrinker_alloc(SHRINKER_NUMA_AWARE, "nv-sysmem-alloc-node-%d-order-%u%s", mem_pool->node_id, mem_pool->order,
+                          mem_pool->uncached ? "-uc" : "");
 }
 
 static void nv_mem_pool_shrinker_register(nv_page_pool_t *mem_pool, struct shrinker *shrinker)
@@ -404,7 +592,8 @@ static void nv_mem_pool_shrinker_register(nv_page_pool_t *mem_pool, struct shrin
     shrinker->flags |= SHRINKER_NUMA_AWARE;
     register_shrinker(shrinker
 #ifdef NV_REGISTER_SHRINKER_HAS_FMT_ARG
-        , "nv-sysmem-alloc-node-%d-order-%u", mem_pool->node_id, mem_pool->order
+        , "nv-sysmem-alloc-node-%d-order-%u%s", mem_pool->node_id, mem_pool->order,
+        mem_pool->uncached ? "-uc" : ""
 #endif // NV_REGISTER_SHRINKER_HAS_FMT_ARG
     );
 }
@@ -414,14 +603,21 @@ static void nv_mem_pool_shrinker_register(nv_page_pool_t *mem_pool, struct shrin
 // with NR_KERNEL_MISC_RECLAIMABLE lets si_mem_available() include them in
 // MemAvailable (/proc/meminfo), giving the kernel an accurate picture of how
 // much memory can be recovered under pressure via the registered shrinker.
-static void nv_mem_pool_mod_misc_reclaimable(nv_page_pool_t *mem_pool, long delta_compound_pages)
+static void nv_mem_pool_mod_node_reclaimable(nv_page_pool_t *mem_pool, long delta_compound_pages)
 {
 #if defined(NV_NR_KERNEL_MISC_RECLAIMABLE_PRESENT)
     if (delta_compound_pages != 0)
         mod_node_page_state(NODE_DATA(mem_pool->node_id),
                             NR_KERNEL_MISC_RECLAIMABLE,
-                            delta_compound_pages << mem_pool->order);
+                            delta_compound_pages * (1L << mem_pool->order));
 #endif
+}
+
+static void nv_mem_pool_mod_misc_reclaimable(nv_page_pool_t *mem_pool, long delta_compound_pages)
+{
+    nv_mem_pool_mod_node_reclaimable(mem_pool, delta_compound_pages);
+    if (mem_pool->uncached)
+        atomic_long_add(delta_compound_pages * (1L << mem_pool->order), &nv_uncached_pool_pages);
 }
 
 static unsigned long
@@ -446,20 +642,70 @@ nv_mem_pool_move_pages
     return max_entries_to_move;
 }
 
+// Pages from an uncached pool must be write-back again before they're freed
 static void
-nv_mem_pool_free_page_list
+nv_mem_pool_set_list_wb
 (
-    struct list_head *free_list,
+    struct list_head *list,
     unsigned int order
 )
 {
+#if NV_UNCACHED_POOL_SUPPORTED
+    struct page *pages[32];
+    nv_page_pool_entry_t *pool_entry;
+    unsigned int num_pages = 0;
+    unsigned int i;
+
+    list_for_each_entry(pool_entry, list, list_node)
+    {
+        struct page *page = virt_to_page((void *)pool_entry->virt_addr);
+
+        for (i = 0; i < (1U << order); i++)
+        {
+            pages[num_pages++] = page + i;
+            if (num_pages == ARRAY_SIZE(pages))
+            {
+                set_pages_array_wb(pages, num_pages);
+                num_pages = 0;
+            }
+        }
+    }
+
+    if (num_pages != 0)
+        set_pages_array_wb(pages, num_pages);
+#endif
+}
+
+static void
+nv_mem_pool_free_page_list
+(
+    nv_page_pool_t *mem_pool,
+    struct list_head *free_list
+)
+{
+    if (mem_pool->uncached)
+        nv_mem_pool_set_list_wb(free_list, mem_pool->order);
+
     while (!list_empty(free_list))
     {
         nv_page_pool_entry_t *pool_entry = NV_MEM_POOL_LIST_HEAD(free_list);
         list_del(&pool_entry->list_node);
-        NV_FREE_PAGES(pool_entry->virt_addr, order)
+        NV_FREE_PAGES(pool_entry->virt_addr, mem_pool->order)
         NV_KFREE(pool_entry, sizeof(*pool_entry));
     }
+}
+
+// Give pages taken off a pool back to the buddy allocator, pages_owned already lowered
+static void
+nv_mem_pool_release_pages
+(
+    nv_page_pool_t *mem_pool,
+    struct list_head *list,
+    unsigned long num_pages
+)
+{
+    nv_mem_pool_mod_misc_reclaimable(mem_pool, -(long)num_pages);
+    nv_mem_pool_free_page_list(mem_pool, list);
 }
 
 static unsigned long
@@ -521,9 +767,7 @@ nv_mem_pool_shrinker_scan
     mem_pool->pages_owned -= pages_freed;
     os_release_mutex(mem_pool->lock);
 
-    nv_mem_pool_mod_misc_reclaimable(mem_pool, -(long)pages_freed);
-
-    nv_mem_pool_free_page_list(&reclaim_list, mem_pool->order);
+    nv_mem_pool_release_pages(mem_pool, &reclaim_list, pages_freed);
 
     nv_printf(NV_DBG_MEMINFO, "NVRM: VM: %s: node=%d order=%u: %lu/%lu pages freed\n",
               __FUNCTION__, mem_pool->node_id, mem_pool->order, pages_freed, sc->nr_to_scan);
@@ -531,11 +775,305 @@ nv_mem_pool_shrinker_scan
     return (pages_freed == 0) ? SHRINK_STOP : pages_freed;
 }
 
+/*
+ * Page pools without demand give their pages back over time. A delayed work
+ * item looks at the pools every NV_MEM_POOL_TRIM_PERIOD while one of them
+ * holds more than NV_MEM_POOL_TRIM_FLOOR_MB. A pool that saw no take and no
+ * put for NV_MEM_POOL_TRIM_IDLE gives back a quarter of what it holds above
+ * that floor each time, at least NV_MEM_POOL_TRIM_MIN_MB.
+ *
+ * The pages alone or nearly alone in their pageblock go first: what stays
+ * in the pool then pins as few pageblocks as possible, and the pageblocks
+ * of the freed pages can become free as a whole again. For the sort, the
+ * clean list is taken out of the pool, so allocations do not wait for it;
+ * one that comes in meanwhile finds fewer pages in the pool and allocates
+ * the rest from the buddy allocator. The shrinker frees in small batches
+ * under memory pressure and does not sort: it would sort the whole pool
+ * for each batch.
+ */
+#define NV_MEM_POOL_TRIM_PERIOD     (30 * HZ)
+#define NV_MEM_POOL_TRIM_IDLE       (60 * HZ)
+#define NV_MEM_POOL_TRIM_FLOOR_MB   32
+#define NV_MEM_POOL_TRIM_MIN_MB     2
+
+static void nv_mem_pool_trim(struct work_struct *work);
+static DECLARE_DELAYED_WORK(nv_mem_pool_trim_work, nv_mem_pool_trim);
+
+// Changed under nv_page_pools_lock, the work does not take it
+static NvBool nv_mem_pool_trim_enabled;
+static bool sysmem_idle_trim;
+module_param(sysmem_idle_trim, bool, 0444);
+MODULE_PARM_DESC(sysmem_idle_trim, "Trim idle system memory pools (default off).");
+
+// In pages of the pool's order
+static unsigned long nv_mem_pool_trim_floor(nv_page_pool_t *mem_pool)
+{
+    return ((unsigned long)NV_MEM_POOL_TRIM_FLOOR_MB << (20 - PAGE_SHIFT)) >> mem_pool->order;
+}
+
+static void nv_mem_pool_trim_arm(nv_page_pool_t *mem_pool, unsigned long pages_owned)
+{
+    // Does nothing if already queued
+    if (READ_ONCE(nv_mem_pool_trim_enabled) && pages_owned > nv_mem_pool_trim_floor(mem_pool))
+        queue_delayed_work(system_unbound_wq, &nv_mem_pool_trim_work, NV_MEM_POOL_TRIM_PERIOD);
+}
+
+static int nv_mem_pool_entry_cmp(const void *a, const void *b)
+{
+    unsigned long va = (*(nv_page_pool_entry_t * const *)a)->virt_addr;
+    unsigned long vb = (*(nv_page_pool_entry_t * const *)b)->virt_addr;
+
+    return (va > vb) - (va < vb);
+}
+
+static unsigned long nv_mem_pool_entry_block(nv_page_pool_entry_t *pool_entry)
+{
+    return page_to_pfn(virt_to_page((void *)pool_entry->virt_addr)) >> pageblock_order;
+}
+
+// End of the run of entries in the same pageblock as entries[start]
+static unsigned long
+nv_mem_pool_block_end(nv_page_pool_entry_t **entries, unsigned long num_entries, unsigned long start)
+{
+    unsigned long block = nv_mem_pool_entry_block(entries[start]);
+    unsigned long end = start + 1;
+
+    while (end < num_entries && nv_mem_pool_entry_block(entries[end]) == block)
+        end++;
+
+    return end;
+}
+
+/*
+ * Move up to max_entries entries from list to reclaim_list, those of the
+ * pageblocks with the fewest entries first. Without memory for the sort,
+ * from the head of the list. Returns the number of entries moved.
+ */
+static unsigned long
+nv_mem_pool_pick_sparse
+(
+    nv_page_pool_t *mem_pool,
+    struct list_head *list,
+    struct list_head *reclaim_list,
+    unsigned long max_entries
+)
+{
+    nv_page_pool_entry_t **entries = NULL;
+    unsigned long *groups = NULL;       /* number of pageblocks by entries in them */
+    unsigned long max_group = 1;
+    unsigned long num_entries = 0;
+    unsigned long below = 0;
+    unsigned long moved = 0;
+    unsigned long threshold;
+    unsigned long i, end, k;
+    nv_page_pool_entry_t *pool_entry;
+    int pass;
+
+    if (mem_pool->order < pageblock_order)
+        max_group = 1UL << (pageblock_order - mem_pool->order);
+
+    list_for_each_entry(pool_entry, list, list_node)
+        num_entries++;
+
+    if (max_group > 1 && max_entries < num_entries)
+    {
+        entries = kvmalloc_array(num_entries, sizeof(*entries), NV_GFP_KERNEL | __GFP_NOWARN);
+        groups = kcalloc(max_group + 1, sizeof(*groups), NV_GFP_KERNEL | __GFP_NOWARN);
+    }
+
+    if (entries == NULL || groups == NULL)
+    {
+        moved = max_entries - nv_mem_pool_move_pages(reclaim_list, list, max_entries);
+        goto done;
+    }
+
+    i = 0;
+    list_for_each_entry(pool_entry, list, list_node)
+        entries[i++] = pool_entry;
+
+    sort(entries, num_entries, sizeof(*entries), nv_mem_pool_entry_cmp, NULL);
+
+    for (i = 0; i < num_entries; i = end)
+    {
+        end = nv_mem_pool_block_end(entries, num_entries, i);
+        groups[min(end - i, max_group)]++;
+    }
+
+    // Smallest group size up to which the groups hold max_entries together
+    for (threshold = 1; threshold < max_group; threshold++)
+    {
+        if (below + groups[threshold] * threshold >= max_entries)
+            break;
+        below += groups[threshold] * threshold;
+    }
+
+    // Groups below the threshold all go, then those at it until enough
+    for (pass = 0; pass < 2; pass++)
+    {
+        for (i = 0; i < num_entries && moved < max_entries; i = end)
+        {
+            unsigned long size;
+
+            end = nv_mem_pool_block_end(entries, num_entries, i);
+            size = min(end - i, max_group);
+
+            if (pass == 0 ? size >= threshold : size != threshold)
+                continue;
+
+            for (k = i; k < end && moved < max_entries; k++)
+            {
+                list_move(&entries[k]->list_node, reclaim_list);
+                moved++;
+            }
+        }
+    }
+
+done:
+    kfree(groups);
+    kvfree(entries);
+    return moved;
+}
+
+// Returns whether the pool still holds more than the floor
+static NvBool nv_mem_pool_trim_pool(nv_page_pool_t *mem_pool)
+{
+    unsigned long floor = nv_mem_pool_trim_floor(mem_pool);
+    unsigned long min_entries =
+        max(((unsigned long)NV_MEM_POOL_TRIM_MIN_MB << (20 - PAGE_SHIFT)) >> mem_pool->order, 1UL);
+    unsigned long pages_owned = READ_ONCE(mem_pool->pages_owned);
+    unsigned long max_entries;
+    unsigned long freed;
+    struct list_head list;
+    struct list_head reclaim_list;
+    NV_STATUS status;
+
+    if (pages_owned <= floor)
+        return NV_FALSE;
+
+    if (time_before(jiffies, READ_ONCE(mem_pool->last_demand) + NV_MEM_POOL_TRIM_IDLE))
+        return NV_TRUE;
+
+    max_entries = min(max((pages_owned - floor) / 4, min_entries), pages_owned - floor);
+
+    INIT_LIST_HEAD(&list);
+    INIT_LIST_HEAD(&reclaim_list);
+
+    // Sort outside the lock, see above
+    status = os_acquire_mutex(mem_pool->lock);
+    WARN_ON(status != NV_OK);
+    if (mem_pool->pages_owned != pages_owned ||
+        time_before(jiffies, mem_pool->last_demand + NV_MEM_POOL_TRIM_IDLE))
+    {
+        pages_owned = mem_pool->pages_owned;
+        os_release_mutex(mem_pool->lock);
+        return pages_owned > floor;
+    }
+    list_splice_init(&mem_pool->clean_list, &list);
+    os_release_mutex(mem_pool->lock);
+
+    freed = nv_mem_pool_pick_sparse(mem_pool, &list, &reclaim_list, max_entries);
+
+    status = os_acquire_mutex(mem_pool->lock);
+    WARN_ON(status != NV_OK);
+    // Demand or reclaim during the sort invalidates the original trim budget.
+    if (mem_pool->pages_owned != pages_owned ||
+        time_before(jiffies, mem_pool->last_demand + NV_MEM_POOL_TRIM_IDLE))
+    {
+        list_splice_init(&reclaim_list, &list);
+        freed = 0;
+    }
+    list_splice(&list, &mem_pool->clean_list);
+    mem_pool->pages_owned -= freed;
+    pages_owned = mem_pool->pages_owned;
+    os_release_mutex(mem_pool->lock);
+
+    if (freed == 0)
+        return pages_owned > floor;
+
+    nv_mem_pool_release_pages(mem_pool, &reclaim_list, freed);
+
+    NV_PRESSURE_EVENT(PAGE_POOL_TRIM, (NvU64)freed << (mem_pool->order + PAGE_SHIFT));
+
+    nv_printf(NV_DBG_MEMINFO, "NVRM: VM: %s: node=%d order=%u%s: %lu pages trimmed, %lu left\n",
+              __FUNCTION__, mem_pool->node_id, mem_pool->order,
+              mem_pool->uncached ? " uncached" : "", freed, pages_owned);
+
+    return pages_owned > floor;
+}
+
+// Teardown cancels this work before it destroys the pools
+static void nv_mem_pool_trim(struct work_struct *work)
+{
+    NvBool rearm = NV_FALSE;
+    int node_id;
+    unsigned int order;
+
+    for_each_node_state(node_id, N_MEMORY)
+    {
+        for (order = 0; order <= NV_MAX_PAGE_ORDER; order++)
+        {
+            if (sysmem_page_pools[node_id][order] != NULL &&
+                nv_mem_pool_trim_pool(sysmem_page_pools[node_id][order]))
+                rearm = NV_TRUE;
+
+            if (uncached_page_pools[node_id][order] != NULL &&
+                nv_mem_pool_trim_pool(uncached_page_pools[node_id][order]))
+                rearm = NV_TRUE;
+        }
+    }
+
+    if (rearm && READ_ONCE(nv_mem_pool_trim_enabled))
+        queue_delayed_work(system_unbound_wq, &nv_mem_pool_trim_work, NV_MEM_POOL_TRIM_PERIOD);
+}
+
+// Clear through a write-combined mapping, the kernel mapping is uncached
 static void
-nv_mem_pool_clear_page(unsigned long virt_addr, unsigned int order)
+nv_mem_pool_clear_uncached_page(unsigned long virt_addr, unsigned int order)
 {
     unsigned int os_pages_in_page = 1 << order;
+    struct page *page = virt_to_page((void *)virt_addr);
+    struct page *single_page;
+    struct page **pages = &single_page;
+    void *ptr = NULL;
     unsigned int i;
+
+    if (os_pages_in_page > 1)
+        pages = kmalloc_array(os_pages_in_page, sizeof(*pages), NV_GFP_KERNEL);
+
+    if (pages != NULL)
+    {
+        for (i = 0; i < os_pages_in_page; i++)
+            pages[i] = page + i;
+
+        ptr = vmap(pages, os_pages_in_page, VM_MAP, pgprot_writecombine(PAGE_KERNEL));
+    }
+
+    if (ptr != NULL)
+    {
+        memset(ptr, 0, PAGE_SIZE << order);
+        wmb();
+        vunmap(ptr);
+    }
+    else
+    {
+        memset((void *)virt_addr, 0, PAGE_SIZE << order);
+    }
+
+    if (pages != &single_page)
+        kfree(pages);
+}
+
+static void
+nv_mem_pool_clear_page(nv_page_pool_t *mem_pool, unsigned long virt_addr)
+{
+    unsigned int os_pages_in_page = 1 << mem_pool->order;
+    unsigned int i;
+
+    if (mem_pool->uncached)
+    {
+        nv_mem_pool_clear_uncached_page(virt_addr, mem_pool->order);
+        return;
+    }
 
     for (i = 0; i < os_pages_in_page; i++)
     {
@@ -543,21 +1081,22 @@ nv_mem_pool_clear_page(unsigned long virt_addr, unsigned int order)
     }
 }
 
+// Fill pages first_page .. first_page + max_num_pages - 1 of at
 static unsigned int
 nv_mem_pool_alloc_pages
 (
     nv_page_pool_t *mem_pool,
-    nv_alloc_t *at
+    nv_alloc_t *at,
+    unsigned int first_page,
+    unsigned int max_num_pages
 )
 {
-    unsigned int os_pages_in_page = 1 << at->order;
-    unsigned int max_num_pages = NV_CEIL(at->num_pages, os_pages_in_page);
     nv_page_pool_entry_t *pool_entry;
     unsigned int pages_remaining = max_num_pages;
     unsigned int pages_allocated;
     unsigned int pages_allocated_clean;
     unsigned long pages_owned;
-    unsigned int i = 0;
+    unsigned int i = first_page;
     struct list_head alloc_clean_pages;
     struct list_head alloc_dirty_pages;
     NV_STATUS status;
@@ -573,9 +1112,12 @@ nv_mem_pool_alloc_pages
 
     status = os_acquire_mutex(mem_pool->lock);
     WARN_ON(status != NV_OK);
+    WRITE_ONCE(mem_pool->last_demand, jiffies);
     pages_remaining = nv_mem_pool_move_pages(&alloc_clean_pages, &mem_pool->clean_list, pages_remaining);
     pages_allocated_clean = (max_num_pages - pages_remaining);
-    pages_remaining = nv_mem_pool_move_pages(&alloc_dirty_pages, &mem_pool->dirty_list, pages_remaining);
+    // Clearing uncached pages here would be slow, leave them to the scrubber
+    if (!mem_pool->uncached)
+        pages_remaining = nv_mem_pool_move_pages(&alloc_dirty_pages, &mem_pool->dirty_list, pages_remaining);
     pages_allocated = (max_num_pages - pages_remaining);
     mem_pool->pages_owned -= pages_allocated;
     pages_owned = mem_pool->pages_owned;
@@ -593,7 +1135,7 @@ nv_mem_pool_alloc_pages
 
     while ((pool_entry = NV_MEM_POOL_LIST_HEAD(&alloc_dirty_pages)))
     {
-        nv_mem_pool_clear_page(pool_entry->virt_addr, mem_pool->order);
+        nv_mem_pool_clear_page(mem_pool, pool_entry->virt_addr);
 
         nv_alloc_set_page(at, i, pool_entry->virt_addr);
         list_del(&pool_entry->list_node);
@@ -601,7 +1143,7 @@ nv_mem_pool_alloc_pages
         i++;
     }
 
-    if (i != pages_allocated)
+    if (i != first_page + pages_allocated)
     {
         os_dbg_breakpoint();
     }
@@ -647,7 +1189,7 @@ nv_mem_pool_worker(void *arg)
         list_del(&pool_entry->list_node);
         os_release_mutex(mem_pool->lock);
 
-        nv_mem_pool_clear_page(pool_entry->virt_addr, mem_pool->order);
+        nv_mem_pool_clear_page(mem_pool, pool_entry->virt_addr);
     }
 }
 
@@ -661,7 +1203,7 @@ nv_mem_pool_destroy(nv_page_pool_t *mem_pool)
     WARN_ON(status != NV_OK);
     // Snapshot before freeing: counts dirty + in-flight + clean pages.
     saved_pages_owned = mem_pool->pages_owned;
-    nv_mem_pool_free_page_list(&mem_pool->dirty_list, mem_pool->order);
+    nv_mem_pool_free_page_list(mem_pool, &mem_pool->dirty_list);
     os_release_mutex(mem_pool->lock);
 
     // All pages are freed, so scrubber won't attempt to requeue
@@ -670,7 +1212,7 @@ nv_mem_pool_destroy(nv_page_pool_t *mem_pool)
     status = os_acquire_mutex(mem_pool->lock);
     WARN_ON(status != NV_OK);
     // free clean pages after scrubber can't add any new
-    nv_mem_pool_free_page_list(&mem_pool->clean_list, mem_pool->order);
+    nv_mem_pool_free_page_list(mem_pool, &mem_pool->clean_list);
     os_release_mutex(mem_pool->lock);
 
     nv_mem_pool_mod_misc_reclaimable(mem_pool, -(long)saved_pages_owned);
@@ -682,7 +1224,7 @@ nv_mem_pool_destroy(nv_page_pool_t *mem_pool)
     NV_KFREE(mem_pool, sizeof(*mem_pool));
 }
 
-static nv_page_pool_t* nv_mem_pool_init(int node_id, unsigned int order)
+static nv_page_pool_t* nv_mem_pool_init(int node_id, unsigned int order, NvBool uncached)
 {
     struct shrinker *shrinker;
     nv_page_pool_t *mem_pool;
@@ -696,6 +1238,8 @@ static nv_page_pool_t* nv_mem_pool_init(int node_id, unsigned int order)
 
     mem_pool->node_id = node_id;
     mem_pool->order = order;
+    mem_pool->uncached = uncached;
+    mem_pool->last_demand = jiffies;
 
     INIT_LIST_HEAD(&mem_pool->clean_list);
     INIT_LIST_HEAD(&mem_pool->dirty_list);
@@ -799,9 +1343,11 @@ nv_mem_pool_free_pages
     list_splice_init(&freed_pages, &mem_pool->dirty_list);
     mem_pool->pages_owned += num_added_pages;
     pages_owned = mem_pool->pages_owned;
+    WRITE_ONCE(mem_pool->last_demand, jiffies);
     os_release_mutex(mem_pool->lock);
 
     nv_mem_pool_mod_misc_reclaimable(mem_pool, (long)num_added_pages);
+    nv_mem_pool_trim_arm(mem_pool, pages_owned);
 
     nv_printf(NV_DBG_MEMINFO, "NVRM: VM: %s: at = %lx, at->order = %u, at->num_pages = %u, \
                 pool_order = %u: %lu/%lu pages added to pool (%lu now in pool)\n", \
@@ -816,10 +1362,340 @@ nv_mem_pool_free_pages
     return NV_OK;
 }
 
+/*
+ * Reserve of free pageblocks for large order-0 allocations.
+ *
+ * The block path only takes pageblocks the buddy allocator has free right
+ * now: it must not reclaim or compact in the allocating thread, often a
+ * game's render thread. When most free memory has gone to the page cache,
+ * there are no free pageblocks and such allocations fall back to single
+ * pages. A worker keeps some pageblocks free in advance instead. It runs
+ * outside the allocating thread and may wait, so it allocates with
+ * __GFP_RETRY_MAYFAIL: synchronous reclaim and compaction, retried a
+ * bounded number of times, then it fails without invoking the OOM killer.
+ * __GFP_NORETRY would not do: since this is a costly order, the page
+ * allocator then skips direct reclaim and compaction altogether and only
+ * wakes kswapd, so the worker could not refill under load. It is started
+ * at load time, after each take from the reserve and after each fallback,
+ * and fills up to the target. After a failed allocation it tries again
+ * later while the reserve is below the target: after 5 seconds, doubled
+ * after each further failure up to 60 seconds. A run that adds a block
+ * starts the backoff over.
+ *
+ * The blocks are held without __GFP_ACCOUNT: a module has no way to charge
+ * pages it already holds to a memory cgroup. A taken block is given back to
+ * the buddy allocator and allocated again right away with the caller's
+ * flags, so it is charged like any other sysmem allocation. The reserve
+ * holds pairs of pageblocks (pageblock_order + 1) for this: that order is
+ * not cached on the per-CPU free lists, so the free puts it straight into
+ * the buddy free lists, where the following allocation finds it. A freed
+ * single pageblock would sit on a per-CPU list, which the watermark check
+ * of the allocation does not see, and the allocation would fail. If
+ * another block or none comes back, the caller falls back as without the
+ * reserve. A tail smaller than a pair can request a single pageblock
+ * after returning the pair to the buddy allocator (kakra #206).
+ *
+ * Only on single-node systems, the reserve does not track nodes. The blocks
+ * count as NR_KERNEL_MISC_RECLAIMABLE like the pages in the page pools. The
+ * shrinker counts blocks, not pages, with DEFAULT_SEEKS: with few objects,
+ * shrink_slab() only scans them at low reclaim priority, so the reserve is
+ * given back under real memory pressure, but not to the routine balancing
+ * of kswapd while the page cache fills memory. It is given back as a whole
+ * before an OOM. The worker refills it only after NV_BLOCK_RESERVE_SHRUNK_MS.
+ */
+#define NV_BLOCK_RESERVE_ORDER (NV_SYSMEM_BLOCK_ORDER + 1)
+#define NV_BLOCK_RESERVE_PAGES (1U << NV_BLOCK_RESERVE_ORDER)
+
+static unsigned int sysmem_block_reserve_mb;
+module_param(sysmem_block_reserve_mb, uint, 0444);
+MODULE_PARM_DESC(sysmem_block_reserve_mb,
+                 "MiB of free pageblocks kept in reserve for large system memory "
+                 "allocations, refilled in the background (0 disables).");
+
+static DEFINE_SPINLOCK(nv_block_reserve_lock);
+static LIST_HEAD(nv_block_reserve_list);        /* blocks linked by page->lru */
+static unsigned long nv_block_reserve_blocks;   /* under nv_block_reserve_lock */
+static unsigned long nv_block_reserve_target;   /* in blocks, 0 if disabled */
+static struct shrinker *nv_block_reserve_shrinker;
+#ifndef NV_SHRINKER_ALLOC_PRESENT
+static struct shrinker nv_block_reserve_shrinker_storage;
+#endif
+
+#define NV_BLOCK_RESERVE_RETRY_MIN_MS  5000
+#define NV_BLOCK_RESERVE_RETRY_MAX_MS  60000
+#define NV_BLOCK_RESERVE_SHRUNK_MS     NV_BLOCK_RESERVE_RETRY_MAX_MS
+
+static unsigned int nv_block_reserve_retry_ms;  /* only used by the worker */
+
+static void nv_block_reserve_refill(struct work_struct *work);
+static DECLARE_DELAYED_WORK(nv_block_reserve_work, nv_block_reserve_refill);
+
+static void nv_block_reserve_mod_reclaimable(struct page *block, long delta_blocks)
+{
+#if defined(NV_NR_KERNEL_MISC_RECLAIMABLE_PRESENT)
+    mod_node_page_state(page_pgdat(block), NR_KERNEL_MISC_RECLAIMABLE,
+                        delta_blocks * (1L << NV_BLOCK_RESERVE_ORDER));
+#endif
+}
+
+// Leave pending reclaim and retry delays intact.
+static void nv_block_reserve_kick(void)
+{
+    if (READ_ONCE(nv_block_reserve_target) != 0)
+        queue_delayed_work(system_unbound_wq, &nv_block_reserve_work, 0);
+}
+
+// Only this worker adds blocks, and a work item never runs concurrently with itself
+static void nv_block_reserve_refill(struct work_struct *work)
+{
+    const gfp_t gfp = GFP_KERNEL | __GFP_RETRY_MAYFAIL | __GFP_NOWARN | __GFP_NOMEMALLOC;
+    NvBool added = NV_FALSE;
+
+    while (READ_ONCE(nv_block_reserve_blocks) < READ_ONCE(nv_block_reserve_target))
+    {
+        struct page *block = alloc_pages(gfp, NV_BLOCK_RESERVE_ORDER);
+
+        if (block == NULL)
+        {
+            // Teardown clears the target before it cancels the work
+            if (READ_ONCE(nv_block_reserve_target) == 0)
+                return;
+
+            if (added || nv_block_reserve_retry_ms == 0)
+                nv_block_reserve_retry_ms = NV_BLOCK_RESERVE_RETRY_MIN_MS;
+            else
+                nv_block_reserve_retry_ms = min(nv_block_reserve_retry_ms * 2,
+                                                (unsigned int)NV_BLOCK_RESERVE_RETRY_MAX_MS);
+
+            // A kick in the meantime runs the worker earlier
+            queue_delayed_work(system_unbound_wq, &nv_block_reserve_work,
+                               msecs_to_jiffies(nv_block_reserve_retry_ms));
+            return;
+        }
+
+        nv_block_reserve_mod_reclaimable(block, 1);
+
+        spin_lock(&nv_block_reserve_lock);
+        list_add(&block->lru, &nv_block_reserve_list);
+        nv_block_reserve_blocks++;
+        spin_unlock(&nv_block_reserve_lock);
+
+        added = NV_TRUE;
+    }
+
+    nv_block_reserve_retry_ms = 0;
+}
+
+static struct page *nv_block_reserve_pop(void)
+{
+    struct page *block;
+
+    spin_lock(&nv_block_reserve_lock);
+    block = list_first_entry_or_null(&nv_block_reserve_list, struct page, lru);
+    if (block != NULL)
+    {
+        list_del(&block->lru);
+        nv_block_reserve_blocks--;
+    }
+    spin_unlock(&nv_block_reserve_lock);
+
+    if (block != NULL)
+        nv_block_reserve_mod_reclaimable(block, -1);
+
+    return block;
+}
+
+/*
+ * Swap a reserve block for one allocated with gfp, see above. gfp must not
+ * allow direct reclaim. Returns NULL if the reserve is empty or no block
+ * came back.
+ */
+static struct page *nv_block_reserve_take(int nid, gfp_t gfp, unsigned int order)
+{
+    struct page *block = nv_block_reserve_pop();
+    struct page *page;
+
+    if (block == NULL)
+        return NULL;
+
+    // Keep the window short in which another CPU could take the block
+    preempt_disable();
+    __free_pages(block, NV_BLOCK_RESERVE_ORDER);
+    page = alloc_pages_node(nid, gfp, order);
+    preempt_enable();
+
+    nv_block_reserve_kick();
+
+    return page;
+}
+
+static unsigned long
+nv_block_reserve_shrinker_count
+(
+    struct shrinker *shrinker,
+    struct shrink_control *sc
+)
+{
+    unsigned long blocks = READ_ONCE(nv_block_reserve_blocks);
+
+#ifdef SHRINK_EMPTY
+    return (blocks == 0) ? SHRINK_EMPTY : blocks;
+#else
+    return blocks;
+#endif
+}
+
+// Counts in blocks. The worker refills only after a delay, a take or a fallback.
+static unsigned long
+nv_block_reserve_shrinker_scan
+(
+    struct shrinker *shrinker,
+    struct shrink_control *sc
+)
+{
+    unsigned long blocks_freed = 0;
+
+    while (blocks_freed < sc->nr_to_scan)
+    {
+        struct page *block = nv_block_reserve_pop();
+
+        if (block == NULL)
+            break;
+
+        __free_pages(block, NV_BLOCK_RESERVE_ORDER);
+        blocks_freed++;
+    }
+
+    if (blocks_freed == 0)
+        return SHRINK_STOP;
+
+    // Does not move a retry that is already queued; teardown unregisters first
+    if (READ_ONCE(nv_block_reserve_target) != 0)
+        queue_delayed_work(system_unbound_wq, &nv_block_reserve_work,
+                           msecs_to_jiffies(NV_BLOCK_RESERVE_SHRUNK_MS));
+
+    return blocks_freed;
+}
+
+static void nv_block_reserve_init(void)
+{
+    unsigned long target =
+        ((unsigned long)sysmem_block_reserve_mb << (20 - PAGE_SHIFT)) >> NV_BLOCK_RESERVE_ORDER;
+    struct shrinker *shrinker;
+
+    if (target == 0 || NV_BLOCK_RESERVE_ORDER > NV_MAX_PAGE_ORDER ||
+        num_online_nodes() > 1)
+        return;
+
+#ifdef NV_SHRINKER_ALLOC_PRESENT
+    shrinker = shrinker_alloc(0, "nv-sysmem-block-reserve");
+    if (shrinker == NULL)
+    {
+        nv_printf(NV_DBG_SETUP, "NVRM: %s: failed allocating shrinker\n", __FUNCTION__);
+        return;
+    }
+#else
+    shrinker = &nv_block_reserve_shrinker_storage;
+#endif
+
+    shrinker->count_objects = nv_block_reserve_shrinker_count;
+    shrinker->scan_objects = nv_block_reserve_shrinker_scan;
+    shrinker->seeks = DEFAULT_SEEKS;
+
+#ifdef NV_SHRINKER_ALLOC_PRESENT
+    shrinker_register(shrinker);
+#else
+    register_shrinker(shrinker
+#ifdef NV_REGISTER_SHRINKER_HAS_FMT_ARG
+        , "nv-sysmem-block-reserve"
+#endif
+    );
+#endif
+
+    nv_block_reserve_shrinker = shrinker;
+    WRITE_ONCE(nv_block_reserve_target, target);
+    nv_block_reserve_kick();
+}
+
+// No allocation can take from the reserve any more
+static void nv_block_reserve_destroy(void)
+{
+    struct page *block;
+
+    // First, so that no scan queues the worker after the cancel below
+    if (nv_block_reserve_shrinker != NULL)
+    {
+#ifdef NV_SHRINKER_ALLOC_PRESENT
+        shrinker_free(nv_block_reserve_shrinker);
+#else
+        unregister_shrinker(nv_block_reserve_shrinker);
+#endif
+        nv_block_reserve_shrinker = NULL;
+    }
+
+    // Stops the worker loop, its retries and new kicks
+    WRITE_ONCE(nv_block_reserve_target, 0);
+    cancel_delayed_work_sync(&nv_block_reserve_work);
+
+    while ((block = nv_block_reserve_pop()) != NULL)
+        __free_pages(block, NV_BLOCK_RESERVE_ORDER);
+}
+
+/*
+ * /proc/driver/nvidia/sysmem: the header gives the OS pages allocated by the
+ * driver right now per caching type, the cap the uncached pools share and
+ * the OS pages in the pageblock reserve with its target, then one line per
+ * page pool with the OS pages it holds. Read without the pool locks, so a
+ * value may lag one update behind.
+ */
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+void nv_show_sysmem(struct seq_file *s)
+{
+    unsigned long limit_pages =
+        (unsigned long)READ_ONCE(uncached_pool_max_mb) << (20 - PAGE_SHIFT);
+    int node_id;
+    unsigned int order;
+
+    mutex_lock(&nv_page_pools_lock);
+
+    seq_printf(s, "# pool node order pages uncached_limit_pages=%lu "
+               "used_cached_pages=%ld used_wc_pages=%ld used_uc_pages=%ld "
+               "reserve_pages=%lu reserve_target_pages=%lu\n",
+               NV_UNCACHED_POOL_SUPPORTED ? limit_pages : 0UL,
+               atomic_long_read(&nv_sysmem_used_pages[NV_SYSMEM_CACHED]),
+               atomic_long_read(&nv_sysmem_used_pages[NV_SYSMEM_WC]),
+               atomic_long_read(&nv_sysmem_used_pages[NV_SYSMEM_UC]),
+               READ_ONCE(nv_block_reserve_blocks) << NV_BLOCK_RESERVE_ORDER,
+               READ_ONCE(nv_block_reserve_target) << NV_BLOCK_RESERVE_ORDER);
+
+    for_each_node_state(node_id, N_MEMORY)
+    {
+        for (order = 0; order <= NV_MAX_PAGE_ORDER; order++)
+        {
+            nv_page_pool_t *cached = sysmem_page_pools[node_id][order];
+            nv_page_pool_t *uncached = uncached_page_pools[node_id][order];
+
+            if (cached != NULL)
+                seq_printf(s, "cached %d %u %lu\n", node_id, order,
+                           READ_ONCE(cached->pages_owned) << order);
+
+            if (uncached != NULL)
+                seq_printf(s, "uncached %d %u %lu\n", node_id, order,
+                           READ_ONCE(uncached->pages_owned) << order);
+        }
+    }
+
+    mutex_unlock(&nv_page_pools_lock);
+}
+#endif
+
 int nv_init_page_pools(void)
 {
     int node_id;
     unsigned int order;
+    int rc = 0;
+
+    mutex_lock(&nv_page_pools_lock);
 
     for_each_node_state(node_id, N_MEMORY)
     {
@@ -830,16 +1706,29 @@ int nv_init_page_pools(void)
             if (!(NVreg_EnableSystemMemoryPools & (page_size >> NV_ENABLE_SYSTEM_MEMORY_POOLS_SHIFT)))
                 continue;
 
-            sysmem_page_pools[node_id][order] = nv_mem_pool_init(node_id, order);
+            sysmem_page_pools[node_id][order] = nv_mem_pool_init(node_id, order, NV_FALSE);
 
             if (sysmem_page_pools[node_id][order] == NULL)
             {
-                return -ENOMEM;
+                rc = -ENOMEM;
+                goto done;
             }
+
+            // Optional, uncached allocations convert pages without it
+            if (NV_UNCACHED_POOL_SUPPORTED && uncached_pool_max_mb != 0)
+                uncached_page_pools[node_id][order] = nv_mem_pool_init(node_id, order, NV_TRUE);
         }
     }
 
-    return 0;
+done:
+    // Independent of the pools, an allocation can use it without them
+    if (rc == 0 && sysmem_blocks)
+        nv_block_reserve_init();
+    if (rc == 0 && sysmem_idle_trim)
+        WRITE_ONCE(nv_mem_pool_trim_enabled, NV_TRUE);
+
+    mutex_unlock(&nv_page_pools_lock);
+    return rc;
 }
 
 void nv_destroy_page_pools(void)
@@ -847,14 +1736,28 @@ void nv_destroy_page_pools(void)
     int node_id;
     unsigned int order;
 
+    mutex_lock(&nv_page_pools_lock);
+
+    nv_block_reserve_destroy();
+
+    // No new arming, then wait for a running trim
+    WRITE_ONCE(nv_mem_pool_trim_enabled, NV_FALSE);
+    cancel_delayed_work_sync(&nv_mem_pool_trim_work);
+
     for_each_node_state(node_id, N_MEMORY)
     {
         for (order = 0; order <= NV_MAX_PAGE_ORDER; order++)
         {
             if (sysmem_page_pools[node_id][order])
                 nv_mem_pool_destroy(sysmem_page_pools[node_id][order]);
+            if (uncached_page_pools[node_id][order])
+                nv_mem_pool_destroy(uncached_page_pools[node_id][order]);
+            sysmem_page_pools[node_id][order] = NULL;
+            uncached_page_pools[node_id][order] = NULL;
         }
     }
+
+    mutex_unlock(&nv_page_pools_lock);
 }
 
 static nv_page_pool_t *nv_mem_pool_get(int node_id, unsigned int order)
@@ -868,6 +1771,117 @@ static nv_page_pool_t *nv_mem_pool_get(int node_id, unsigned int order)
         return NULL;
 
     return sysmem_page_pools[node_id][order];
+}
+
+static nv_page_pool_t *nv_mem_pool_get_uncached(int node_id, unsigned int order)
+{
+    if (node_id >= ARRAY_SIZE(uncached_page_pools))
+        return NULL;
+
+    if (order >= ARRAY_SIZE(uncached_page_pools[node_id]))
+        return NULL;
+
+    return uncached_page_pools[node_id][order];
+}
+
+/*
+ * Whether at may take pages from and give pages to an uncached pool. Every
+ * OS page of every allocated page must be uncached, so no partial last page.
+ */
+static NvBool nv_uncached_pool_usable(nv_alloc_t *at)
+{
+    unsigned int os_pages_in_page = 1 << at->order;
+
+    return NV_UNCACHED_POOL_SUPPORTED &&
+           READ_ONCE(uncached_pool_max_mb) != 0 &&
+           at->cache_type != NV_MEMORY_CACHED &&
+           !at->flags.unencrypted &&
+           !at->flags.aliased &&
+           !at->flags.coherent &&
+           (at->flags.contig ? (at->num_pages == 1) :
+                               ((at->num_pages & (os_pages_in_page - 1)) == 0)) &&
+           num_online_nodes() <= 1;
+}
+
+// Add the still uncached pages of at to an uncached pool, all or none
+static NV_STATUS
+nv_mem_pool_free_uncached_pages
+(
+    nv_page_pool_t *mem_pool,
+    nv_alloc_t *at
+)
+{
+    unsigned int os_pages_in_page = 1 << at->order;
+    unsigned int num_pages = at->num_pages / os_pages_in_page;
+    unsigned long max_os_pages = (unsigned long)READ_ONCE(uncached_pool_max_mb) << (20 - PAGE_SHIFT);
+    nv_page_pool_entry_t *pool_entry, *next;
+    struct list_head freed_pages;
+    unsigned long pages_owned;
+    NvBool queue_worker;
+    unsigned int i;
+    NV_STATUS status;
+
+    if (!NV_MAY_SLEEP())
+        return NV_ERR_NO_MEMORY;
+
+    // Reserve the room first, so parallel frees can't overshoot the limit together
+    if (atomic_long_add_return(at->num_pages, &nv_uncached_pool_pages) > max_os_pages)
+    {
+        atomic_long_sub(at->num_pages, &nv_uncached_pool_pages);
+        return NV_ERR_NO_MEMORY;
+    }
+
+    INIT_LIST_HEAD(&freed_pages);
+
+    for (i = 0; i < num_pages; i++)
+    {
+        nvidia_pte_t *page_ptr = &at->page_table[i * os_pages_in_page];
+
+        if (page_ptr->virt_addr == 0 ||
+            page_to_nid(NV_GET_PAGE_STRUCT(page_ptr->phys_addr)) != mem_pool->node_id)
+        {
+            goto failed;
+        }
+
+        NV_KZALLOC(pool_entry, sizeof(*pool_entry));
+        if (pool_entry == NULL)
+            goto failed;
+
+        pool_entry->virt_addr = page_ptr->virt_addr;
+        list_add_tail(&pool_entry->list_node, &freed_pages);
+    }
+
+    status = os_acquire_mutex(mem_pool->lock);
+    WARN_ON(status != NV_OK);
+    // Worker is already queued if list is not empty
+    queue_worker = list_empty(&mem_pool->dirty_list);
+    list_splice_tail_init(&freed_pages, &mem_pool->dirty_list);
+    mem_pool->pages_owned += num_pages;
+    pages_owned = mem_pool->pages_owned;
+    WRITE_ONCE(mem_pool->last_demand, jiffies);
+    os_release_mutex(mem_pool->lock);
+
+    // The pool counter already holds the reservation
+    nv_mem_pool_mod_node_reclaimable(mem_pool, (long)num_pages);
+    nv_mem_pool_trim_arm(mem_pool, pages_owned);
+
+    if (queue_worker)
+    {
+        nv_mem_pool_queue_worker(mem_pool);
+    }
+
+    return NV_OK;
+
+failed:
+    list_for_each_entry_safe(pool_entry, next, &freed_pages, list_node)
+    {
+        list_del(&pool_entry->list_node);
+        NV_KFREE(pool_entry, sizeof(*pool_entry));
+    }
+
+    atomic_long_sub(at->num_pages, &nv_uncached_pool_pages);
+
+    return NV_ERR_NO_MEMORY;
 }
 
 static void nv_account_mm_free_work(struct work_struct *work)
@@ -932,9 +1946,18 @@ nv_free_system_pages
 )
 {
     nv_page_pool_t *page_pool = NULL;
+    nv_page_pool_t *uncached_pool = NULL;
     unsigned int os_pages_in_page = 1 << at->order;
     unsigned int num_pages = NV_CEIL(at->num_pages, os_pages_in_page);
     unsigned int i;
+
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+    if (at->sysmem_kind != 0)
+    {
+        atomic_long_sub(at->num_pages, &nv_sysmem_used_pages[at->sysmem_kind - 1]);
+        at->sysmem_kind = 0;
+    }
+#endif
 
     if (at->page_table[0].virt_addr != 0)
     {
@@ -942,13 +1965,24 @@ nv_free_system_pages
         int likely_node_id = page_to_nid(NV_GET_PAGE_STRUCT(at->page_table[0].phys_addr));
 
         page_pool = nv_mem_pool_get(likely_node_id, at->order);
+
+        if (nv_uncached_pool_usable(at) && !at->flags.blocks)
+            uncached_pool = nv_mem_pool_get_uncached(likely_node_id, at->order);
     }
 
     nv_account_mm_free(at->accounting_mm_work);
 
     if (at->cache_type != NV_MEMORY_CACHED)
     {
-        nv_set_memory_type(at, NV_TRUE);
+        if (uncached_pool != NULL &&
+            nv_mem_pool_free_uncached_pages(uncached_pool, at) == NV_OK)
+        {
+            nv_printf(NV_DBG_MEMINFO,
+                    "NVRM: VM: %s: %u order0 pages to uncached pool\n", __FUNCTION__, at->num_pages);
+            return;
+        }
+
+        nv_set_memory_type(at, 0, at->num_pages, NV_TRUE);
     }
 
     for (i = 0; i < num_pages; i++)
@@ -989,6 +2023,86 @@ nv_free_system_pages
             "NVRM: VM: %s: %u/%u order0 pages\n", __FUNCTION__, i * os_pages_in_page, at->num_pages);
 }
 
+static NvBool nv_sysmem_blocks_usable(nv_alloc_t *at, unsigned int gfp_mask)
+{
+    return sysmem_blocks &&
+           at->order == 0 &&
+           !at->flags.carveout &&
+           !at->flags.coherent &&
+           !at->flags.aliased &&
+           !at->flags.contig &&
+           !at->flags.unencrypted &&
+           !(gfp_mask & (NV_GFP_DMA32 | __GFP_COMP));
+}
+
+/*
+ * Fill page_table[first..] with order-0 pages split from free pageblocks.
+ * Only takes blocks the buddy allocator has free right now: no direct reclaim
+ * or compaction, kswapd is woken instead. When there are none, takes pairs of
+ * pageblocks from the reserve. Returns the number of pages set.
+ */
+static unsigned int nv_alloc_sysmem_blocks(
+    nv_alloc_t *at,
+    unsigned int gfp_mask,
+    unsigned int first
+)
+{
+    gfp_t block_gfp = (gfp_mask & ~(__GFP_DIRECT_RECLAIM | __GFP_RETRY_MAYFAIL)) |
+                      __GFP_NORETRY | __GFP_NOWARN;
+    int nid = at->flags.node ? at->node_id : numa_mem_id();
+    NvBool buddy_empty = NV_FALSE;
+    unsigned int reserve_pages = 0;
+    unsigned int i = first;
+
+    while (at->num_pages - i >= NV_SYSMEM_BLOCK_PAGES)
+    {
+        unsigned int order = NV_SYSMEM_BLOCK_ORDER;
+        struct page *page = NULL;
+        unsigned int j;
+
+        if (!buddy_empty)
+        {
+            page = alloc_pages_node(nid, block_gfp, order);
+            buddy_empty = (page == NULL);
+        }
+
+        if (page == NULL && READ_ONCE(nv_block_reserve_target) != 0)
+        {
+            if (at->num_pages - i >= NV_BLOCK_RESERVE_PAGES)
+                order = NV_BLOCK_RESERVE_ORDER;
+            page = nv_block_reserve_take(nid, block_gfp, order);
+            if (page != NULL)
+                reserve_pages += 1U << order;
+        }
+
+        if (page == NULL)
+            break;
+
+        split_page(page, order);
+
+        for (j = 0; j < (1U << order); j++, i++)
+            nv_alloc_set_page(at, i, (unsigned long)page_address(page + j));
+    }
+
+    // Included in NV_VRAM_PRESSURE_SYSMEM_BLOCK below
+    if (reserve_pages != 0)
+        NV_PRESSURE_EVENT(SYSMEM_BLOCK_RESERVE, (NvU64)reserve_pages * PAGE_SIZE);
+
+    if (i != first)
+        NV_PRESSURE_EVENT(SYSMEM_BLOCK, (NvU64)(i - first) * PAGE_SIZE);
+
+    if (at->num_pages - i >= NV_SYSMEM_BLOCK_PAGES)
+    {
+        if (at->num_pages - i < NV_BLOCK_RESERVE_PAGES && READ_ONCE(nv_block_reserve_target) != 0)
+            NV_PRESSURE_EVENT(SYSMEM_BLOCK_TAIL, (NvU64)(at->num_pages - i) * PAGE_SIZE);
+        else
+            NV_PRESSURE_EVENT(SYSMEM_BLOCK_FALLBACK, (NvU64)(at->num_pages - i) * PAGE_SIZE);
+        nv_block_reserve_kick();
+    }
+
+    return i - first;
+}
+
 NV_STATUS
 nv_alloc_system_pages
 (
@@ -999,11 +2113,13 @@ nv_alloc_system_pages
     unsigned int gfp_mask = nv_compute_gfp_mask(nv, at);
     unsigned int i;
     unsigned int num_pool_allocated_pages = 0;
+    unsigned int num_uncached_pool_pages = 0;
     unsigned int os_pages_in_page = 1 << at->order;
     unsigned int num_pages = NV_CEIL(at->num_pages, os_pages_in_page);
     // OS allocator tries CPU node first by default, mirror that
     int preferred_node_id = at->flags.node ? at->node_id : numa_mem_id();
     nv_page_pool_t *page_pool = nv_mem_pool_get(preferred_node_id, at->order);
+    nv_page_pool_t *uncached_pool = NULL;
 
     // Remember if pool allocation was attempted and use it on free to avoid hoarding memory
     // Avoid unwanted scrubbing, especially important for onlined FB
@@ -1015,12 +2131,41 @@ nv_alloc_system_pages
     nv_printf(NV_DBG_MEMINFO,
             "NVRM: VM: %s: %u order0 pages, %u order\n", __FUNCTION__, at->num_pages, at->order);
 
-    if (page_pool != NULL && at->flags.pool)
+    if (!(gfp_mask & NV_GFP_DMA32) && nv_uncached_pool_usable(at))
+        uncached_pool = nv_mem_pool_get_uncached(preferred_node_id, at->order);
+
+    // Pages from the uncached pool go first, they're already uncached
+    if (uncached_pool != NULL)
     {
-        num_pool_allocated_pages = nv_mem_pool_alloc_pages(page_pool, at);
+        num_uncached_pool_pages = nv_mem_pool_alloc_pages(uncached_pool, at, 0, num_pages);
+        num_pool_allocated_pages = num_uncached_pool_pages;
     }
 
-    for (i = num_pool_allocated_pages; i < num_pages; i++)
+    if (page_pool != NULL && at->flags.pool && num_pool_allocated_pages < num_pages)
+    {
+        num_pool_allocated_pages += nv_mem_pool_alloc_pages(page_pool, at, num_pool_allocated_pages,
+                                                            num_pages - num_pool_allocated_pages);
+    }
+
+    i = num_pool_allocated_pages;
+
+    if (nv_sysmem_blocks_usable(at, gfp_mask))
+    {
+        unsigned int num_block_pages = nv_alloc_sysmem_blocks(at, gfp_mask, i);
+
+        //
+        // Keep the blocks together on free: the pools would hand their
+        // pages out one by one to unrelated allocations.
+        //
+        if (num_block_pages != 0)
+        {
+            at->flags.blocks = NV_TRUE;
+            at->flags.pool = NV_FALSE;
+        }
+        i += num_block_pages;
+    }
+
+    for (; i < num_pages; i++)
     {
         unsigned long virt_addr = 0;
 
@@ -1062,8 +2207,26 @@ nv_alloc_system_pages
 
     if (at->cache_type != NV_MEMORY_CACHED)
     {
-        nv_set_memory_type(at, NV_FALSE);
+        NvU32 first = num_uncached_pool_pages * os_pages_in_page;
+
+        nv_set_memory_type(at, first, at->num_pages - first, NV_FALSE);
     }
+
+#if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
+    switch (at->cache_type)
+    {
+        case NV_MEMORY_CACHED:
+            at->sysmem_kind = 1 + NV_SYSMEM_CACHED;
+            break;
+        case NV_MEMORY_WRITECOMBINED:
+            at->sysmem_kind = 1 + NV_SYSMEM_WC;
+            break;
+        default:
+            at->sysmem_kind = 1 + NV_SYSMEM_UC;
+            break;
+    }
+    atomic_long_add(at->num_pages, &nv_sysmem_used_pages[at->sysmem_kind - 1]);
+#endif
 
     return NV_OK;
 
@@ -1072,10 +2235,13 @@ failed:
         "NVRM: VM: %s: failed to allocate memory\n", __FUNCTION__);
 
     /*
-     * Acquisition failed before accounting or changing page attributes.
-     * i counts acquired groups, including those removed from the pool.
-     * Return them directly without allocating pool metadata under pressure.
+     * Only the prefix from the uncached pool needs its attributes restored.
+     * Keep the direct unwind for all acquired groups, without returning
+     * partially acquired allocations to either pool.
      */
+    if (num_uncached_pool_pages != 0)
+        nv_set_memory_type(at, 0, num_uncached_pool_pages * os_pages_in_page, NV_TRUE);
+
     while (i != 0)
     {
         --i;
@@ -1187,6 +2353,12 @@ NvU64 nv_get_reclaimable_memory_usage(void)
 
                 nv_printf(NV_DBG_MEMINFO, "NVRM: VM: %s: reclaimable_memory_bytes = %d\n", \
                                             __FUNCTION__, reclaimable_memory_bytes);
+            }
+
+            if (uncached_page_pools[node_id][order])
+            {
+                reclaimable_memory_bytes += ((NvU64)uncached_page_pools[node_id][order]->pages_owned \
+                                                << order) * PAGE_SIZE;
             }
         }
     }

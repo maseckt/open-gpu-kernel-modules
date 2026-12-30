@@ -75,6 +75,9 @@ static void __nv_drm_gem_nvkms_memory_free(struct nv_drm_gem_object *nv_gem)
     /* Free NvKmsKapiMemory handle associated with this gem object */
 
     nvKms->freeMemory(nv_dev->pDevice, nv_nvkms_memory->base.pMemory);
+#if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
+    atomic_inc(&nv_dev->gem_nvkms_free_count);
+#endif
 
     nv_drm_free(nv_nvkms_memory);
 }
@@ -625,7 +628,8 @@ int nv_drm_gem_alloc_nvkms_memory_ioctl(struct drm_device *dev,
     bool videoFallback = false;
 #endif
 #if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
-    bool first_failed, first_video;
+    bool first_failed = false, first_video = false, allocated = false;
+    unsigned int requested = 0, frees = 0;
 #endif
     struct nv_drm_gem_nvkms_memory *nv_nvkms_memory = NULL;
     struct NvKmsKapiMemory *pMemory;
@@ -656,6 +660,10 @@ int nv_drm_gem_alloc_nvkms_memory_ioctl(struct drm_device *dev,
     allocParams.size = p->memory_size;
     allocParams.useVideoMemory = nv_dev->hasVideoMemory;
     allocParams.compressible = &p->compressible;
+#if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
+    requested = p->compressible;
+    frees = (unsigned int)atomic_read(&nv_dev->gem_nvkms_free_count);
+#endif
 
     pMemory = nvKms->allocateMemory(nv_dev->pDevice, &allocParams);
 #if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
@@ -683,16 +691,7 @@ int nv_drm_gem_alloc_nvkms_memory_ioctl(struct drm_device *dev,
 #endif
     }
 #if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
-    if (first_failed) {
-        static atomic_t reports[2];
-        unsigned int fallback = !!(p->flags & NV_GEM_ALLOC_NO_SCANOUT);
-        if ((unsigned int)atomic_inc_return(&reports[fallback]) <= 128U)
-            NV_DRM_DEV_LOG_INFO(nv_dev,
-                "GEM allocation: tid=%d tgid=%d bytes=%llu type=%u layout=%u flags=%x video=%u fallback=%u allocated=%u",
-                current->pid, current->tgid, (unsigned long long)p->memory_size,
-                (unsigned int)allocParams.type, (unsigned int)allocParams.layout,
-                (unsigned int)p->flags, first_video, fallback, !!pMemory);
-    }
+    allocated = !!pMemory;
 #endif
 
     if (pMemory == NULL) {
@@ -716,7 +715,11 @@ int nv_drm_gem_alloc_nvkms_memory_ioctl(struct drm_device *dev,
     if (videoFallback && !ret)
         NV_PRESSURE_EVENT(GEM_SYSMEM_HANDLE_OK, p->memory_size);
 #endif
+#if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
+    goto report;
+#else
     return ret;
+#endif
 
 nvkms_gem_obj_init_failed:
     nvKms->freeMemory(nv_dev->pDevice, pMemory);
@@ -725,6 +728,22 @@ nvkms_alloc_memory_failed:
     nv_drm_free(nv_nvkms_memory);
 
 failed:
+#if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
+report:
+    if (first_failed) {
+        static atomic_t reports[2];
+        unsigned int fallback = !!(p->flags & NV_GEM_ALLOC_NO_SCANOUT);
+        /* nv_drm_open stores the numeric DRM file ID in driver_priv. */
+        if ((unsigned int)atomic_inc_return(&reports[fallback]) <= 128U)
+            NV_DRM_DEV_LOG_INFO(nv_dev,
+                "GEM allocation: tid=%d tgid=%d bytes=%llu type=%u layout=%u flags=%x video=%u fallback=%u allocated=%u file=%llu frees=%u requested=%u returned=%u rc=%d",
+                current->pid, current->tgid, (unsigned long long)p->memory_size,
+                (unsigned int)allocParams.type, (unsigned int)allocParams.layout,
+                (unsigned int)p->flags, first_video, fallback, allocated,
+                (unsigned long long)filep->driver_priv, frees, requested,
+                (unsigned int)p->compressible, ret);
+    }
+#endif
     return ret;
 }
 

@@ -1,6 +1,7 @@
 # 620.85.02 pressure diagnostics
 
-Experimental branch based on `kakra-620` at `68e737e2`. See [PATCHES.md](PATCHES.md)
+Experimental branch sharing the `kakra-620` base at `68e737e2` and the
+host allocation changes from `26dadcbc`. See [PATCHES.md](PATCHES.md)
 for the original authors, kakra export numbers and local adaptations. The
 additional reporting and scrub changes on this branch are downstream work.
 Host tests use extracted code and simulated hardware. GPU validation is pending.
@@ -10,6 +11,46 @@ Use a clean rebuild with consistent flags across translation units.
 signatures. `NV_VA_HISTORY=1` enables the optional `nvidia:nvidia_va`
 tracepoint in kernel-open. Both are off by default. Keep captures private:
 they include process and thread IDs, handles and GPU virtual addresses.
+
+## Host memory experiments
+
+The allocation changes shared with `kakra-620` apply even with tracing
+disabled. The following **load-time parameters default to zero**. They
+control host RAM. None changes the VRAM budget.
+
+| Parameter | Effect when enabled |
+| --- | --- |
+| `defer_uncached_free` | Queue eligible last-reference releases on a worker. |
+| `uncached_pool_max_mb` | Set a shared MiB cap for supported uncached and write-combined pools. |
+| `sysmem_blocks` | Try whole pageblocks before single pages for eligible order-0 requests. |
+| `sysmem_idle_trim` | Periodically return clean pages from idle pools above a per-pool floor. |
+| `sysmem_block_reserve_mb` | With `sysmem_blocks`, request a background buddy reserve on supported single-node systems. Refill can trigger reclaim and compaction. |
+
+Keep these off on production systems. Host tests use extracted functions
+with injected failures and simulated scheduling. Hardware validation,
+cache attribute failures, concurrent shrinker activity and module unload
+remain open. In particular, flushing the deferred free worker alone does
+not demonstrate completion of the separate memory accounting work.
+
+With `NV_PRESSURE_COUNTERS=1`, `/proc/driver/nvidia/sysmem` reports
+outstanding requested OS pages by caching type, reserve size and target,
+and pooled OS pages by node and order. The samples can span updates.
+`vram_pressure` also reports host bytes: `sysmem_block` includes
+`sysmem_block_reserve`; `sysmem_block_tail` separates an unserved single
+pageblock tail when the reserve is active. `sysmem_block_fallback` records
+remaining demand before single-page allocation. These values can include
+requests that later fail. `page_pool_trim` counts bytes returned by idle
+trimming.
+
+## GEM allocation reports
+
+Use `NV_KMS_PRESSURE_TRACE=1` consistently across DRM translation units.
+After an initial allocation failure the report includes the numeric DRM
+file ID, `requested` and `returned` compressibility, and final ioctl `rc`.
+`frees` samples device-wide GEM destructor calls to `freeMemory` before
+the first attempt. It cannot confirm VRAM reclamation. `returned` alone
+cannot establish installed compression. Reports are capped at 128 per
+fallback category. Existing OFFSCREEN fallback and errno are preserved.
 
 ## Experimental scrub changes
 
