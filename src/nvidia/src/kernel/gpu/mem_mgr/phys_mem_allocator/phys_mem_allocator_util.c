@@ -631,6 +631,11 @@ scrub_exit:
        // Free the actual list, although allocated by objscrub
         portMemFree(pPmaScrubList);
 
+        // Eviction already succeeded. NUMA treats NO_MEMORY as a request
+        // to try another region and would lose track of these pages.
+        if (pmaNumaEnabled && status == NV_ERR_NO_MEMORY)
+            status = NV_ERR_INSUFFICIENT_RESOURCES;
+
         if ((status != NV_OK) && !pmaNumaEnabled)
         {
             status = NV_ERR_INSUFFICIENT_RESOURCES; // Caller expects this status.

@@ -21,6 +21,11 @@ two batches and five PMA call sites. They model rejection before hardware
 acceptance. Asynchronous failures after acceptance, concurrent scrubber
 invalidation and NUMA teardown still need hardware testing.
 
+After successful page eviction, NUMA now treats scrub submission or wait
+OOM as a cleanup error. Retrying another region would lose track of pages
+already obtained. Host tests cover this decision only. Whether cleanup
+holds those pages until all accepted GPU work finishes remains unverified.
+
 ## Reading reports
 
 - Pair `PMA search` and `PMA retry` by module lifetime, bucket, report and
