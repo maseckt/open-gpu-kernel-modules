@@ -101,6 +101,24 @@ def pressure():
             + "    return status;\n}\n")
 
 
+def events():
+    path = RM / "kernel/rmapi/event_notification.c"
+    text = path.read_text()
+    return ("static void init_event(EVENTNOTIFICATION *EventNotify, int NotifyIndex) {\n"
+            + section(text, "    EventNotify->bNonStallIntrEvent =", "    // strip the upper bits")
+            + "}\n"
+            + section(text, "static void _gpuEngineEventNotificationListLockPreemptible",
+                    "static NV_STATUS _gpuEngineEventNotificationListNotify")
+            + function(path, "NV_STATUS unregisterEventNotificationWithData\n"))
+
+
+def ce():
+    folder = RM / "kernel/gpu/mem_mgr"
+    text = (folder / "mem_utils.c").read_text().split("\n_memmgrMemUtilsScrubInitRegisterCallback\n", 1)[1]
+    return (section(text, "    // Register callback", "\n}\n") + "\n}\n"
+            + function(folder / "ce_utils.c", "void\nceutilsDestruct_IMPL\n"))
+
+
 def devices():
     modeset = ROOT / "src/nvidia-modeset"
     return "".join((
@@ -116,6 +134,8 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         exe = Path(work) / "probe"
         for name, extract, flags in (("bar", bar, []), ("waiters", waiters, []),
+                                     ("events", events, ["-pthread"]),
+                                     ("ce", ce, []),
                                      ("pressure", pressure, ["-DNV_PRESSURE_COUNTERS=0"]),
                                      ("pressure", pressure, ["-DNV_PRESSURE_COUNTERS=1"]),
                                      ("retries", retries, []),
@@ -132,7 +152,7 @@ def main():
                 subprocess.run([cc, *flags, "-std=gnu17", "-O1", "-g", "-no-pie",
                                 "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
                                 "-x", "c", "-", "-o", exe], input=source, text=True, check=True)
-                failed |= subprocess.run([exe]).returncode != 0
+                failed |= subprocess.run([exe], timeout=60).returncode != 0
     raise SystemExit(int(failed))
 
 

@@ -6,6 +6,11 @@ Clang under ASan and UBSan. It checks:
 
 - Static BAR1 ownership and the complete reuse map/unmap routines with
   allocator faults, shared references, two contexts and untracked ranges.
+- CE completion teardown order, skipped registration and allocation/control
+  failures. Engine tests cover missing or redirected notifier lookups,
+  allocation failure, ordinary events and removal during simulated delivery.
+  The host tests assume successful RM event release and live engine lists;
+  they do not exercise hardware interrupts or failed client destruction.
 - GEM allocation and handle failures, shifted unmap outcomes, accounting
   limits and sysmem retries. Four host threads issue 40,000 updates per
   compiler. Both proc readers run against a host seq_file substitute.

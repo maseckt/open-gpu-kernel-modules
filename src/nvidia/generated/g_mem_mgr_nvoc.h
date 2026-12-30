@@ -331,6 +331,7 @@ typedef struct OBJCHANNEL
     NvU32                           blockCount;
     NvHandle                        hClient;
     NvBool                          bClientAllocated;
+    NvBool                          bCompletionEventRegistered;
     NvU64                           pbGpuVA;
     NvU64                           pbGpuBitMapVA;
     NvU64                           pbGpuNotifierVA;

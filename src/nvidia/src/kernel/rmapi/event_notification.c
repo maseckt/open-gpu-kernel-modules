@@ -239,6 +239,8 @@ static NV_STATUS _gpuEngineEventNotificationInsert
     // Take the lock to add the node to the list
     _gpuEngineEventNotificationListLockPreemptible(pEventNotificationList);
     {
+        // Publish the exact list together with the node, after allocation.
+        pEventNotify->pNonStallIntrEventList = pEventNotificationList;
         listPrependExisting(&pEventNotificationList->eventNotificationList,
                             pEngineEventNotification);
     }
@@ -830,6 +832,7 @@ static NV_STATUS _insertEventNotification
 
     EventNotify->bNonStallIntrEvent =
         ((NotifyIndex & NV01_EVENT_NONSTALL_INTR) ?  NV_TRUE : NV_FALSE);
+    EventNotify->pNonStallIntrEventList = NULL;
 
     // strip the upper bits as they are actually flags
     NotifyIndex = DRF_VAL(0005, _NOTIFY_INDEX, _INDEX, NotifyIndex);
@@ -902,7 +905,19 @@ NV_STATUS unregisterEventNotificationWithData
     if (rmStatus != NV_OK)
         goto error;
 
-    if (pTargetEvent->bNonStallIntrEvent)
+    //
+    // Remove a non-stall event from the engine list it was inserted into.
+    // The notifier lookup below can fail while the client is torn down, and
+    // notification delivery continues outside the engine spinlock. Removal
+    // waits for active notifications before the event storage is released.
+    //
+    if (pTargetEvent->pNonStallIntrEventList != NULL)
+    {
+        _gpuEngineEventNotificationRemove(pTargetEvent->pNonStallIntrEventList,
+                                          pTargetEvent);
+        pTargetEvent->pNonStallIntrEventList = NULL;
+    }
+    else if (pTargetEvent->bNonStallIntrEvent)
     {
         //
         // For non-stall interrupt, the event parent type is NV20_SUBDEVICE, so we can locate

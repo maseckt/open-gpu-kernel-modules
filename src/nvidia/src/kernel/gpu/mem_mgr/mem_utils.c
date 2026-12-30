@@ -1974,6 +1974,7 @@ _memmgrMemUtilsScrubInitRegisterCallback
         return NV_ERR_GENERIC;
     }
 
+    pChannel->bCompletionEventRegistered = NV_TRUE;
     return NV_OK;
 }
 
