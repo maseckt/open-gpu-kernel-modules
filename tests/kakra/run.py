@@ -101,6 +101,42 @@ def pressure():
             + "    return status;\n}\n")
 
 
+def display():
+    drm = ROOT / "kernel-open/nvidia-drm"
+    text = (drm / "nvidia-drm-crtc.c").read_text()
+    dup = text.split("\nnv_drm_plane_atomic_duplicate_state(", 1)[1]
+    destroy = text.split("static inline void __nv_drm_plane_atomic_destroy_state(", 1)[1]
+    return (function(drm / "nvidia-drm-drv.c", "static int nv_drm_grant_sub_ownership(")
+            + "static void duplicate(Plane *nv_plane_state, Plane *nv_old_plane_state) {\n"
+            + section(dup, "#if defined(NV_DRM_HAS_HDR_OUTPUT_METADATA)",
+                      "    nv_plane_state->lms_to_itp_ctm =")
+            + "}\nstatic void destroy(Plane *nv_drm_plane_state) {\n"
+            + section(destroy, "#if defined(NV_DRM_HAS_HDR_OUTPUT_METADATA)",
+                      "    drm_property_blob_put(nv_drm_plane_state->lms_to_itp_ctm);")
+            + "}\n")
+
+
+def timers():
+    kms = ROOT / "src/nvidia-modeset/src"
+    linux = ROOT / "kernel-open/nvidia-modeset/nvidia-modeset-linux.c"
+    return (function(linux, "void nvkms_free_timer(")
+            + function(linux, "static void nvkms_kthread_q_callback(void *arg)\n{")
+            + function(kms / "nvkms-vrr.c", "static void\nVrrUnstallTimer(")
+            + function(kms / "nvkms-hw-flip.c", "static void\nTryToDoPostFlipIMP(")
+            + function(kms / "nvkms-evo.c", "static void GpuCpuTimeDiffRefreshTimerFired("))
+
+
+def lut():
+    kms = ROOT / "src/nvidia-modeset/src"
+    free = (kms / "nvkms-evo.c").read_text().split("NvBool nvFreeDevEvo(", 1)[1]
+    return (function(kms / "nvkms-lut.c", "void nvFreeLutSurfacesEvo(")
+            + function(kms / "nvkms-lut.c", "NvBool nvAllocLutSurfacesEvo(")
+            + function(kms / "nvkms-evo3.c", "void nvSetupOutputLUT5(")
+            + "static void teardown(NVDevEvoPtr pDevEvo) {\n"
+            + section(free, "    if (pDevEvo->pNvKmsOpenDev != NULL)", "    nvFreeCoreChannelEvo(")
+            + "}\n")
+
+
 def imports():
     ko = ROOT / "kernel-open/nvidia"
     dma = ko / "nv-dma.c"
@@ -198,6 +234,10 @@ def main():
                                      ("flips", flips, []),
                                      ("prime", prime, []),
                                      ("imports", imports, []),
+                                     ("display", display, []),
+                                     ("display", display, ["-DNV_DRM_MODESET_LOCK_ALL_END_ARGUMENT_COUNT=3"]),
+                                     ("timers", timers, []),
+                                     ("lut", lut, []),
                                      ("syncobj", syncobj, []),
                                      ("syncobj", syncobj, ["-DNV_DMA_FENCE_CHAIN_ALLOC_PRESENT"]),
                                      ("pressure", pressure, ["-DNV_PRESSURE_COUNTERS=0"]),

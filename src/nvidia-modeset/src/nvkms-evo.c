@@ -8793,8 +8793,13 @@ NvBool nvFreeDevEvo(NVDevEvoPtr pDevEvo)
          * DP-MST allows to attach more than one heads/stream to single DP
          * connector, and there is no way to convey that DP-MST configuration to
          * next driver load; therefore disallow DP-MST.
+         *
+         * Skip this if allocating the LUTs failed: blanking the heads
+         * programs the default output LUT, which doesn't exist.
          */
-        nvEvoRestoreConsole(pDevEvo, FALSE /* allowMST */);
+        if (pDevEvo->lut.defaultLut != NULL) {
+            nvEvoRestoreConsole(pDevEvo, FALSE /* allowMST */);
+        }
 
         nvEvoUnregisterSurface(pDevEvo, pDevEvo->pNvKmsOpenDev,
                                pDevEvo->fbConsoleSurfaceHandle,
@@ -8895,6 +8900,10 @@ static void GpuCpuTimeDiffRefreshTimerFired(void *dataPtr, NvU32 dataU32)
     NvU32 dispIndex, apiHead;
     NvBool vblankActive = FALSE;
 
+    /* First free the timer that triggered us. */
+    nvkms_free_timer(pDevEvo->gpuCpuTimeDiffRefreshTimer);
+    pDevEvo->gpuCpuTimeDiffRefreshTimer = NULL;
+
     /* Update the GPU-CPU time difference */
     nvUpdateGpuCpuTimeDiff(pDevEvo);
 
@@ -8916,9 +8925,6 @@ static void GpuCpuTimeDiffRefreshTimerFired(void *dataPtr, NvU32 dataU32)
         pDevEvo->gpuCpuTimeDiffRefreshTimer =
             nvkms_alloc_timer(GpuCpuTimeDiffRefreshTimerFired, pDevEvo, 0,
                              GPU_CPU_TIME_DIFF_REFRESH_PERIOD_USEC);
-    } else {
-        /* No active vblank callbacks, stop the timer */
-        pDevEvo->gpuCpuTimeDiffRefreshTimer = NULL;
     }
 }
 

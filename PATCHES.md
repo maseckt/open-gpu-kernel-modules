@@ -9,7 +9,7 @@ patch numbers refer to the [pinned export by kakra](https://github.com/kakra/ogk
 ([driver snapshot](https://github.com/kakra/open-gpu-kernel-modules/tree/4d60f3cbe707e5862213ffe4af8466c44d7c01d6)).
 The export credits [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 as the source or intermediate series. Author names below follow the exported
-patch headers. All eighteen also credit Claude Opus 5.5 as co-author.
+patch headers. The patches in this table also credit Claude Opus 5.5 as co-author.
 
 | Export | Author | Change and local differences |
 | --- | --- | --- |
@@ -18,10 +18,13 @@ patch headers. All eighteen also credit Claude Opus 5.5 as co-author.
 | 0036 | Tom Englund | Create physical maps on demand and retire empty maps on error or last unmap. |
 | 0046 | Tom Englund | Return error pointers for invalid PRIME sizes and allocation failure. Also reject zero before computing the inclusive limit. |
 | 0047 | Tom Englund | Propagate semaphore wait setup errors, replace binary syncobj fences and unwind unused timeline chains. Locally return `-ENOMEM` for wait allocation failure. |
+| 0055 (partial) | Tom Englund | Balance `FMT_CTM` property blob references across plane duplication and destruction. Keep existing acceptance rules for CRTC color properties with an active plane pipeline. |
 | 0079 (partial) | Tom Englund | Check MemoryMapper worker allocation before use. Locally check lock creation and destroy the lock on dependency failure. Worker and waiter lifetime changes, including VeilSilence's 0138 atomic annotation, remain deferred. |
 | 0081 | Tom Englund | Free the CE completion event before ending channel transfers. Require both callback enablement and successful event setup; a HAL stub can return success without registering an event. |
 | 0090 | Tom Englund, [NVIDIA issue #1418](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1418) | Remember the engine list under its insertion lock and drain active notifications on that same list during unregister. |
 | 0100 | lain, [NVIDIA #1426](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1426) | Start with an empty result and acquire the reuse reference after range allocation. Keep the existing error reporting at both call sites. |
+| 0111 | Tom Englund | Release the fired VRR cursor unstall timer. |
+| 0112 | Tom Englund | Release fired post-flip IMP and GPU/CPU time refresh timers before clearing or replacing their handles. |
 | 0124 | Tom Englund | Reclaim queued flips on NVKMS apply rejection after the state swap. Preserve accepted hardware flips on syncpt copy failure. This adaptation keeps the existing semaphore preflight, queues hardware and deferred events in FIFO order and tracks successful vblank acquisition per flip. |
 | 0132 | Tom Englund | Bound DMA address writes by the requested page count and reject short mappings. Locally require full coverage at initial SGT registration for physical and DMA addresses too. |
 | 0133 | Tom Englund | Preserve 64-bit DMA-BUF sizes and inclusive limits through KAPI and RM. Reject zero aligned sizes and page counts above the single imported submap's 32-bit capacity. |
@@ -29,8 +32,11 @@ patch headers. All eighteen also credit Claude Opus 5.5 as co-author.
 | 0159 | Tom Englund | Preserve another semaphore waiter's auto-update when registration fails. |
 | 0161 | Tom Englund | Clear the NISO surface being released, including when freeing the semaphore before the notifier. |
 | 0176 | Tom Englund, [NVIDIA #1678](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1678) | Propagate the CE fault method buffer size query status. |
+| 0180 | Tom Englund, [NVIDIA #1661](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1661) | Disable the output LUT and OCSC0 when the default LUT is missing and no client LUT is enabled. |
+| 0181 | Tom Englund, [NVIDIA #1662](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1662) | Skip console restoration without the default LUT and still unregister the console surface. |
 | 0182 | Tom Englund, [NVIDIA #1648](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1648) | Report failure if the main layer is missing during idle. |
 | 0183 | Tom Englund, [NVIDIA #1632](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1632) | Normalize the IRQ mask before conversion to `NvBool`. The comment is independent of the kernel's mask position. |
+| 0184 | Tom Englund, [NVIDIA issue #1668](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1668) | Return modeset lock errors. Explicitly set `-EINVAL` on duplicate or refused grants because successful lock acquisition clears the initial error. |
 
 These are source changes under evaluation. No new VRAM reserves, allocation
 backoff, mapping recovery policy or scanout fallback are enabled here.

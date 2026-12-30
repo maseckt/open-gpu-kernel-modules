@@ -6,6 +6,13 @@ Clang under ASan and UBSan. It checks:
 
 - Static BAR1 ownership and the complete reuse map/unmap routines with
   allocator faults, shared references, two contexts and untracked ranges.
+- Plane matrix ownership, sub-ownership grant refusals and interrupted
+  lock acquisition. The lock doubles model both the legacy mutex and
+  the DRM helper that writes its result into the caller's status variable.
+- Fired and canceled timers using the Linux dispatch and free routines,
+  including failed refresh rescheduling. LUT tests inject allocation failure
+  at each slot and exercise console teardown, bypass, HDR and client LUTs.
+  The tests substitute hardware methods and do not exercise suspend/resume.
 - DMA-BUF file descriptor and pointer imports, attachment and mapping
   failures, KAPI limits around 4 GiB, RM alignment for 4 and 64 KiB pages,
   and short, exact and excess scatterlist coverage. Sizes are synthetic;
