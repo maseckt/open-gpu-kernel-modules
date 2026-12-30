@@ -9,12 +9,15 @@ patch numbers refer to the [pinned export by kakra](https://github.com/kakra/ogk
 ([driver snapshot](https://github.com/kakra/open-gpu-kernel-modules/tree/4d60f3cbe707e5862213ffe4af8466c44d7c01d6)).
 The export credits [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 as the source or intermediate series. Author names below follow the exported
-patch headers. All thirteen also credit Claude Opus 5.5 as co-author.
+patch headers. All sixteen also credit Claude Opus 5.5 as co-author.
 
 | Export | Author | Change and local differences |
 | --- | --- | --- |
+| 0032 | Tom Englund | Save the GEM owner's module before dropping the import reference. Release the module after GEM cleanup. |
 | 0035 | Tom Englund | Preserve caller-owned ranges when static BAR1 reference acquisition fails. |
 | 0036 | Tom Englund | Create physical maps on demand and retire empty maps on error or last unmap. |
+| 0046 | Tom Englund | Return error pointers for invalid PRIME sizes and allocation failure. Also reject zero before computing the inclusive limit. |
+| 0047 | Tom Englund | Propagate semaphore wait setup errors, replace binary syncobj fences and unwind unused timeline chains. Locally return `-ENOMEM` for wait allocation failure. |
 | 0079 (partial) | Tom Englund | Check MemoryMapper worker allocation before use. Locally check lock creation and destroy the lock on dependency failure. Worker and waiter lifetime changes, including VeilSilence's 0138 atomic annotation, remain deferred. |
 | 0081 | Tom Englund | Free the CE completion event before ending channel transfers. Require both callback enablement and successful event setup; a HAL stub can return success without registering an event. |
 | 0090 | Tom Englund, [NVIDIA issue #1418](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1418) | Remember the engine list under its insertion lock and drain active notifications on that same list during unregister. |

@@ -101,6 +101,21 @@ def pressure():
             + "    return status;\n}\n")
 
 
+def prime():
+    ko = ROOT / "kernel-open"
+    dma = ko / "nvidia/nv-dma.c"
+    gem = ko / "nvidia-drm/nvidia-drm-gem-dma-buf.c"
+    return (function(dma, "NV_STATUS NV_API_CALL nv_dma_import_sgt\n")
+            + function(dma, "void NV_API_CALL nv_dma_release_sgt\n")
+            + function(gem, "struct drm_gem_object*\nnv_drm_gem_prime_import_sg_table("))
+
+
+def syncobj():
+    fence = ROOT / "kernel-open/nvidia-drm/nvidia-drm-fence.c"
+    return (function(fence, "int nv_drm_semsurf_fence_wait_ioctl(")
+            + function(fence, "int nv_drm_semsurf_export_to_syncobj_point_ioctl("))
+
+
 def flips():
     drm = ROOT / "kernel-open/nvidia-drm"
     modeset = drm / "nvidia-drm-modeset.c"
@@ -155,6 +170,9 @@ def main():
                                      ("ce", ce, []),
                                      ("mapper", mapper, []),
                                      ("flips", flips, []),
+                                     ("prime", prime, []),
+                                     ("syncobj", syncobj, []),
+                                     ("syncobj", syncobj, ["-DNV_DMA_FENCE_CHAIN_ALLOC_PRESENT"]),
                                      ("pressure", pressure, ["-DNV_PRESSURE_COUNTERS=0"]),
                                      ("pressure", pressure, ["-DNV_PRESSURE_COUNTERS=1"]),
                                      ("retries", retries, []),

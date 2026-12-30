@@ -142,13 +142,16 @@ nv_drm_gem_prime_import_sg_table(struct drm_device *dev,
     struct nv_drm_gem_dma_buf *nv_dma_buf;
     struct NvKmsKapiMemory *pMemory;
 
-    if ((nv_dma_buf =
-            nv_drm_calloc(1, sizeof(*nv_dma_buf))) == NULL) {
-        return NULL;
+    /* The inclusive KAPI limit below requires at least one full page. */
+    if (!dma_buf->size || dma_buf->size % PAGE_SIZE) {
+        return ERR_PTR(-EINVAL);
     }
 
-    // dma_buf->size must be a multiple of PAGE_SIZE
-    BUG_ON(dma_buf->size % PAGE_SIZE);
+    // The DRM core checks for an error pointer, not NULL
+    if ((nv_dma_buf =
+            nv_drm_calloc(1, sizeof(*nv_dma_buf))) == NULL) {
+        return ERR_PTR(-ENOMEM);
+    }
 
     pMemory = NULL;
     if (drm_core_check_feature(dev, DRIVER_MODESET)) {

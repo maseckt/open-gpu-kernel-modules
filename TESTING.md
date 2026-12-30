@@ -6,6 +6,10 @@ Clang under ASan and UBSan. It checks:
 
 - Static BAR1 ownership and the complete reuse map/unmap routines with
   allocator faults, shared references, two contexts and untracked ranges.
+- PRIME owner lifetime on final and shared GEM release, size validation,
+  allocation failure and optional KAPI handles. Semaphore tests cover
+  wait setup failures, queued and already signaled waits, binary replacement
+  and timeline chain ownership with both allocation APIs.
 - MemoryMapper constructor tail: success, worker allocation failure, lock
   creation failure and dependency failure after lock creation. The test
   checks resource ownership before any work is queued.
