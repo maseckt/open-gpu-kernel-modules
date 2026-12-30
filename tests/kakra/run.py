@@ -101,6 +101,18 @@ def pressure():
             + "    return status;\n}\n")
 
 
+def flips():
+    drm = ROOT / "kernel-open/nvidia-drm"
+    modeset = drm / "nvidia-drm-modeset.c"
+    header = (drm / "nvidia-drm-crtc.h").read_text()
+    return (section(header, "struct nv_drm_flip {", "\n};") + "\n};\n"
+            + section(header, "static inline void nv_drm_crtc_enqueue_flip",
+                      "void nv_drm_enumerate_crtcs_and_planes")
+            + function(modeset, "static int\nnv_drm_atomic_apply_modeset_config(")
+            + function(modeset, "static void __nv_drm_handle_flip_event(")
+            + function(modeset, "int nv_drm_atomic_commit("))
+
+
 def mapper():
     path = RM / "kernel/gpu/mem_mgr/mem_mapper.c"
     return function(path, "    pMemoryMapper->pWorkerParams = portMemAllocNonPaged(")
@@ -142,6 +154,7 @@ def main():
                                      ("events", events, ["-pthread"]),
                                      ("ce", ce, []),
                                      ("mapper", mapper, []),
+                                     ("flips", flips, []),
                                      ("pressure", pressure, ["-DNV_PRESSURE_COUNTERS=0"]),
                                      ("pressure", pressure, ["-DNV_PRESSURE_COUNTERS=1"]),
                                      ("retries", retries, []),

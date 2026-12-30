@@ -9,6 +9,12 @@ Clang under ASan and UBSan. It checks:
 - MemoryMapper constructor tail: success, worker allocation failure, lock
   creation failure and dependency failure after lock creation. The test
   checks resource ownership before any work is queued.
+- DRM atomic check, commit and flip delivery on two heads. The harness
+  injects apply rejection, late syncpt errors, failed vblank acquisition
+  and completion before apply returns. It models one or two plane events
+  and an older queued commit. These schedules assume rejected applies
+  generate no further hardware events. They do not test real interrupts,
+  partial hardware updates or display state recovery.
 - CE completion teardown order, skipped registration and allocation/control
   failures. Engine tests cover missing or redirected notifier lookups,
   allocation failure, ordinary events and removal during simulated delivery.

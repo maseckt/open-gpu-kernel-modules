@@ -525,6 +525,7 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
     struct NvKmsKapiRequestedModeSetConfig *requested_config =
         &(to_nv_atomic_state(state)->config);
     struct NvKmsKapiModeSetReplyConfig reply_config = { };
+    struct nv_drm_flip *queued[ARRAY_SIZE(requested_config->headRequestedConfig)] = { };
     struct drm_crtc *crtc;
     struct drm_crtc_state *old_crtc_state, *new_crtc_state;
     int i;
@@ -564,9 +565,11 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
              */
             if (__will_generate_flip_event(crtc, old_crtc_state)) {
                 if (nv_drm_vblank_module_param && nv_new_crtc_state->nv_flip->event != NULL) {
-                    drm_crtc_vblank_get(crtc);
+                    nv_new_crtc_state->nv_flip->vblank_held =
+                        drm_crtc_vblank_get(crtc) == 0;
                 }
 
+                queued[nv_crtc->head] = nv_new_crtc_state->nv_flip;
                 nv_drm_crtc_enqueue_flip(nv_crtc,
                                          nv_new_crtc_state->nv_flip);
 
@@ -598,6 +601,29 @@ nv_drm_atomic_apply_modeset_config(struct drm_device *dev,
                                    commit)) {
         if (commit) {
             nv_drm_cancel_pending_semaphores(pending_semaphores);
+
+            /* A rejected apply produces no completions. Return only this
+             * commit's remaining flips to the software delivery path. */
+            for_each_new_crtc_in_state(state, crtc, new_crtc_state, i) {
+                struct nv_drm_crtc *nv_crtc = to_nv_crtc(crtc);
+                struct nv_drm_flip *flip = queued[nv_crtc->head];
+
+                if (!flip) {
+                    continue;
+                }
+
+                spin_lock(&dev->event_lock);
+                flip = nv_drm_crtc_cancel_flip(nv_crtc, flip);
+                if (flip) {
+                    if (flip->vblank_held) {
+                        drm_crtc_vblank_put(crtc);
+                        flip->vblank_held = false;
+                    }
+                    to_nv_crtc_state(new_crtc_state)->nv_flip = flip;
+                }
+                spin_unlock(&dev->event_lock);
+            }
+            wake_up_all(&nv_dev->flip_event_wq);
         }
         return -EINVAL;
     }
@@ -822,7 +848,7 @@ static void __nv_drm_handle_flip_event(struct nv_drm_crtc *nv_crtc)
 
         if (nv_flip->event != NULL) {
             nv_drm_crtc_send_vblank_event(&nv_crtc->base, nv_flip->event);
-            if (nv_drm_vblank_module_param) {
+            if (nv_flip->vblank_held) {
                 drm_crtc_vblank_put(&nv_crtc->base);
             }
         }
@@ -838,7 +864,7 @@ static void __nv_drm_handle_flip_event(struct nv_drm_crtc *nv_crtc)
             if (nv_deferred_flip->event != NULL) {
                 nv_drm_crtc_send_vblank_event(&nv_crtc->base,
                                               nv_deferred_flip->event);
-                if (nv_drm_vblank_module_param) {
+                if (nv_deferred_flip->vblank_held) {
                     drm_crtc_vblank_put(&nv_crtc->base);
                 }
             }
@@ -968,8 +994,8 @@ int nv_drm_atomic_commit(struct drm_device *dev,
             nv_dev,
             "Failed to apply atomic modeset.  Error code: %d",
             ret);
-
-        goto done;
+        /* State was swapped. Deliver software events even if syncpt
+         * copyout failed after NVKMS accepted the hardware flips. */
     }
 
     for_each_old_crtc_in_state(state, crtc, crtc_state, i) {
@@ -996,10 +1022,11 @@ int nv_drm_atomic_commit(struct drm_device *dev,
                                     struct nv_drm_flip, list_entry);
 
                 if (nv_drm_vblank_module_param && nv_new_crtc_state->nv_flip->event != NULL) {
-                    drm_crtc_vblank_get(crtc);
+                    nv_new_crtc_state->nv_flip->vblank_held =
+                        drm_crtc_vblank_get(crtc) == 0;
                 }
 
-                list_add(&nv_new_crtc_state->nv_flip->list_entry,
+                list_add_tail(&nv_new_crtc_state->nv_flip->list_entry,
                     &nv_last_flip->deferred_flip_list);
 
                 nv_new_crtc_state->nv_flip = NULL;
@@ -1061,8 +1088,6 @@ int nv_drm_atomic_commit(struct drm_device *dev,
             }
         }
     }
-
-done:
 
     /*
      * State will be freed when the caller drops its reference after we return.

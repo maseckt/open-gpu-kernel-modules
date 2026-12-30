@@ -122,6 +122,9 @@ struct nv_drm_flip {
      */
     uint32_t pending_events;
 
+    /* A vblank reference belongs to this flip only if get succeeded. */
+    bool vblank_held;
+
     /**
      * @list_entry:
      *
@@ -340,7 +343,8 @@ static inline void nv_drm_crtc_enqueue_flip(struct nv_drm_crtc *nv_crtc,
                                             struct nv_drm_flip *nv_flip)
 {
     spin_lock(&nv_crtc->flip_list_lock);
-    list_add(&nv_flip->list_entry, &nv_crtc->flip_list);
+    /* Completion consumes the first entry, including during a later apply. */
+    list_add_tail(&nv_flip->list_entry, &nv_crtc->flip_list);
     spin_unlock(&nv_crtc->flip_list_lock);
 }
 
@@ -373,6 +377,27 @@ struct nv_drm_flip *nv_drm_crtc_dequeue_flip(struct nv_drm_crtc *nv_crtc)
     }
 
     return nv_flip;
+}
+
+/* Caller holds event_lock, as in the completion path. The submitted flip
+ * may already have been freed, so only dereference a live list entry. */
+static inline struct nv_drm_flip *
+nv_drm_crtc_cancel_flip(struct nv_drm_crtc *nv_crtc,
+                        const struct nv_drm_flip *submitted)
+{
+    struct nv_drm_flip *flip, *removed = NULL;
+
+    spin_lock(&nv_crtc->flip_list_lock);
+    list_for_each_entry(flip, &nv_crtc->flip_list, list_entry) {
+        if (flip == submitted) {
+            list_del(&flip->list_entry);
+            removed = flip;
+            break;
+        }
+    }
+    spin_unlock(&nv_crtc->flip_list_lock);
+
+    return removed;
 }
 
 void nv_drm_enumerate_crtcs_and_planes(
