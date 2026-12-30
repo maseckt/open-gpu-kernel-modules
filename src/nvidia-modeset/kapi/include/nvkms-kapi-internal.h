@@ -96,6 +96,10 @@ struct NvKmsKapiDevice {
 
     struct nvkms_per_open *pKmsOpen;
 
+    /* A single event thread reads each snapshot before the next dequeue.
+     * Unlike the per-open state, this storage survives the close-time flush. */
+    NvU8 eventTopology[NVKMS_HDCP_TOPOLOGY_SIZE];
+
     NvKmsDeviceHandle hKmsDevice;
     NvKmsDispHandle hKmsDisp;
     NvU32 dispIdx;

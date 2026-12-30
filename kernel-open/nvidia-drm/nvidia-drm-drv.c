@@ -159,6 +159,105 @@ static const struct drm_mode_config_funcs nv_mode_config_funcs = {
     #endif
 };
 
+struct nv_drm_display_event {
+    bool connected, changed, cp_changed, topology_changed;
+    enum NvKmsContentProtection cp;
+    NvU8 topology[NVKMS_HDCP_TOPOLOGY_SIZE];
+};
+
+struct nv_drm_display_events {
+    spinlock_t lock;
+    NvU32 pending;
+    struct nv_drm_display_event slots[NV_DPY_ID_MAX_DPYS_IN_LIST];
+    /* Used only by the single work item, outside the kernel stack. */
+    struct nv_drm_display_event dispatch;
+};
+
+/* The NVKMS thread also delivers flips needed by blocking commits.
+ * Never acquire modeset locks on that thread to publish display state. */
+static void nv_drm_publish_display_events(struct work_struct *work)
+{
+    struct nv_drm_device *nv_dev =
+        container_of(work, struct nv_drm_device, display_event_work);
+    struct nv_drm_display_events *events = nv_dev->display_events;
+    struct nv_drm_display_event *event = &events->dispatch;
+    NvU32 batch;
+
+    spin_lock(&events->lock);
+    batch = events->pending;
+    spin_unlock(&events->lock);
+
+    while (batch) {
+        unsigned int index = __ffs(batch);
+        NvKmsKapiDisplay display = BIT(index);
+        struct nv_drm_display_event *slot = &events->slots[index];
+
+        batch &= ~display;
+        spin_lock(&events->lock);
+        *event = *slot;
+        events->pending &= ~display;
+        spin_unlock(&events->lock);
+
+        /* An event recorded after the snapshot schedules another pass.
+         * Add MST encoders before resolving other changes for that ID. */
+        if (event->connected) {
+            nv_drm_handle_dynamic_display_connected(nv_dev, display);
+        }
+        if (event->cp_changed) {
+            nv_drm_handle_display_cp_change(nv_dev, display, event->cp);
+        }
+        if (event->topology_changed) {
+            nv_drm_handle_display_cp_topology_change(nv_dev, display,
+                                                      event->topology);
+        }
+        if (event->changed) {
+            nv_drm_handle_display_change(nv_dev, display);
+        }
+    }
+}
+
+static void nv_drm_record_display_event(struct nv_drm_device *nv_dev,
+                                         NvKmsKapiDisplay display,
+                                         const struct NvKmsKapiEvent *event)
+{
+    struct nv_drm_display_events *events = nv_dev->display_events;
+    struct nv_drm_display_event *slot;
+
+    /* NvKmsKapiDisplay is the single-bit NVDpyId, including MST IDs. */
+    if (WARN_ON(!display || (display & (display - 1)))) {
+        return;
+    }
+    slot = &events->slots[__ffs(display)];
+    spin_lock(&events->lock);
+    if (!(events->pending & display)) {
+        slot->connected = slot->changed = false;
+        slot->cp_changed = slot->topology_changed = false;
+    }
+    switch (event->type) {
+    case NVKMS_EVENT_TYPE_DYNAMIC_DPY_CONNECTED:
+        slot->connected = true;
+        break;
+    case NVKMS_EVENT_TYPE_DPY_CHANGED:
+        slot->changed = true;
+        break;
+    case NVKMS_EVENT_TYPE_DPY_CONTENT_PROTECTION_CHANGED:
+        slot->cp = event->u.displayCpChanged.cp;
+        slot->cp_changed = true;
+        break;
+    case NVKMS_EVENT_TYPE_DPY_CP_TOPOLOGY_CHANGED:
+        slot->topology_changed = true;
+        memcpy(slot->topology, event->u.displayCpTopologyChanged.topology,
+               sizeof(slot->topology));
+        break;
+    default:
+        spin_unlock(&events->lock);
+        return;
+    }
+    events->pending |= display;
+    spin_unlock(&events->lock);
+    schedule_work(&nv_dev->display_event_work);
+}
+
 static void nv_drm_event_callback(const struct NvKmsKapiEvent *event)
 {
     struct nv_drm_device *nv_dev = event->privateData;
@@ -171,29 +270,23 @@ static void nv_drm_event_callback(const struct NvKmsKapiEvent *event)
 
     switch (event->type) {
         case NVKMS_EVENT_TYPE_DPY_CHANGED:
-            nv_drm_handle_display_change(
-                nv_dev,
-                event->u.displayChanged.display);
+            nv_drm_record_display_event(nv_dev, event->u.displayChanged.display, event);
             break;
 
         case NVKMS_EVENT_TYPE_DPY_CONTENT_PROTECTION_CHANGED:
-            nv_drm_handle_display_cp_change(
-                nv_dev,
-                event->u.displayCpChanged.display,
-                event->u.displayCpChanged.cp);
+            nv_drm_record_display_event(nv_dev, event->u.displayCpChanged.display, event);
             break;
 
         case NVKMS_EVENT_TYPE_DPY_CP_TOPOLOGY_CHANGED:
-            nv_drm_handle_display_cp_topology_change(
-                nv_dev,
-                event->u.displayCpTopologyChanged.display,
-                event->u.displayCpTopologyChanged.topology);
+            if (event->u.displayCpTopologyChanged.topology != NULL) {
+                nv_drm_record_display_event(nv_dev,
+                    event->u.displayCpTopologyChanged.display, event);
+            }
             break;
 
         case NVKMS_EVENT_TYPE_DYNAMIC_DPY_CONNECTED:
-            nv_drm_handle_dynamic_display_connected(
-                nv_dev,
-                event->u.dynamicDisplayConnected.display);
+            nv_drm_record_display_event(nv_dev,
+                event->u.dynamicDisplayConnected.display, event);
             break;
         case NVKMS_EVENT_TYPE_FLIP_OCCURRED:
             nv_drm_handle_flip_occurred(
@@ -1026,6 +1119,8 @@ static int nv_drm_dev_load(struct drm_device *dev)
     INIT_DELAYED_WORK(&nv_dev->hotplug_event_work, nv_drm_handle_hotplug_event);
     INIT_DELAYED_WORK(&nv_dev->content_protection_event_work,
                       nv_drm_handle_content_protection_event_work);
+    spin_lock_init(&nv_dev->display_events->lock);
+    INIT_WORK(&nv_dev->display_event_work, nv_drm_publish_display_events);
     atomic_set(&nv_dev->enable_event_handling, true);
 
     init_waitqueue_head(&nv_dev->flip_event_wq);
@@ -1064,12 +1159,12 @@ static void nv_drm_dev_unload(struct drm_device *dev)
      *
      * Set the flag under nv_dev->lock so that any event callback already
      * holding the lock has finished before we clear it, ensuring no callback
-     * can see enable_event_handling=true and call schedule_delayed_work() after
-     * the cancel calls below return.  Neither worker takes nv_dev->lock, so
-     * cancel_delayed_work_sync() cannot deadlock here.
+     * can queue work after cancellation. Drain the display publisher first:
+     * it can still schedule either delayed worker. None takes nv_dev->lock.
      */
 
     atomic_set(&nv_dev->enable_event_handling, false);
+    cancel_work_sync(&nv_dev->display_event_work);
     cancel_delayed_work_sync(&nv_dev->hotplug_event_work);
     cancel_delayed_work_sync(&nv_dev->content_protection_event_work);
 
@@ -2230,6 +2325,12 @@ void nv_drm_register_drm_device(const struct NvKmsKapiGpuInfo *gpu_info)
 #endif
 
     /* Load DRM device before registering it */
+    if (drm_core_check_feature(dev, DRIVER_MODESET)) {
+        nv_dev->display_events = kvzalloc(sizeof(*nv_dev->display_events), GFP_KERNEL);
+        if (!nv_dev->display_events) {
+            goto failed_drm_load;
+        }
+    }
     if (nv_drm_dev_load(dev) != 0) {
         goto failed_drm_load;
     }
@@ -2315,6 +2416,7 @@ failed_drm_register:
 
 failed_drm_load:
 
+    kvfree(nv_dev->display_events);
     drm_dev_put(dev);
 
 failed_drm_alloc:
@@ -2391,6 +2493,7 @@ static void nv_drm_dev_destroy(struct nv_drm_device *nv_dev)
 
     nv_drm_dev_unload(dev);
     drm_dev_put(dev);
+    kvfree(nv_dev->display_events);
     nv_drm_free(nv_dev);
 }
 

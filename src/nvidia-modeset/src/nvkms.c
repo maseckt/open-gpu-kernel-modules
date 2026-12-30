@@ -3184,9 +3184,27 @@ static NvBool GetNextEvent(struct NvKmsPerOpen *pOpen,
                               struct NvKmsPerOpenEventListEntry,
                               eventListEntry);
 
+    if (pEntry->event.eventType == NVKMS_EVENT_TYPE_DPY_CP_TOPOLOGY_CHANGED) {
+        struct NvKmsEventDpyCpTopologyChanged *event =
+            &pEntry->event.u.dpyCpTopologyChanged;
+
+        event->topology = NULL;
+        if (pOpen->clientType == NVKMS_CLIENT_KERNEL_SPACE) {
+            void *snapshot = (void *)pParams->reply.event.u.dpyCpTopologyChanged.topology;
+            NVDpyEvoPtr dpy = GetPerOpenDpy(pOpen, event->deviceHandle, event->dpyId);
+
+            /* Re-resolve the display under the NVKMS lock. A queued
+             * notification may outlive its original connector. */
+            if (snapshot != NULL && dpy != NULL && dpy->pConnectorEvo != NULL) {
+                nvkms_memcpy(snapshot, dpy->pConnectorEvo->cpTopology,
+                             NVKMS_HDCP_TOPOLOGY_SIZE);
+                event->topology = snapshot;
+            }
+        }
+    }
+
     pParams->reply.valid = TRUE;
     pParams->reply.event = pEntry->event;
-
     nvListDel(&pEntry->eventListEntry);
 
     nvFree(pEntry);
@@ -6404,7 +6422,7 @@ static void SendDpyEventEvo(const NVDpyEvoRec *pDpyEvo,
         case NVKMS_EVENT_TYPE_DPY_CP_TOPOLOGY_CHANGED:
             event.u.dpyCpTopologyChanged.deviceHandle = deviceHandle;
             event.u.dpyCpTopologyChanged.dpyId = pDpyEvo->id;
-            event.u.dpyCpTopologyChanged.topology = (const void*)(pDpyEvo->pConnectorEvo->cpTopology);
+            event.u.dpyCpTopologyChanged.topology = NULL;
             if (clear) {
                 nvkms_memset(pDpyEvo->pConnectorEvo->cpTopology, 0, NVKMS_HDCP_TOPOLOGY_SIZE);
             } else {

@@ -155,6 +155,8 @@ struct nv_drm_device {
 
     struct delayed_work hotplug_event_work;
     struct delayed_work content_protection_event_work;
+    struct work_struct display_event_work;
+    struct nv_drm_display_events *display_events;
     atomic_t enable_event_handling;
 
     /**

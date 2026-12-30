@@ -101,6 +101,28 @@ def pressure():
             + "    return status;\n}\n")
 
 
+def hotplug():
+    drv = ROOT / "kernel-open/nvidia-drm/nvidia-drm-drv.c"
+    text = drv.read_text()
+    kms = ROOT / "src/nvidia-modeset/src/nvkms.c"
+    unload = text.split("static void nv_drm_dev_unload(", 1)[1]
+    kapi = (ROOT / "src/nvidia-modeset/kapi/src/nvkms-kapi.c").read_text()
+    return ("static void prepare(struct NvKmsGetNextEventParams *params, struct Device *device) {\n"
+            + section(kapi, "        kmsEventParams.reply.event.u.dpyCpTopologyChanged.topology =",
+                      "        if (!nvkms_ioctl_from_kapi").replace("kmsEventParams.", "params->")
+            + "}\n" + function(kms, "void *nvKmsOpen(\n")
+            + function(kms, "static NvBool GetNextEvent(")
+            + section(text, "struct nv_drm_display_event {", "static void nv_drm_event_callback(")
+            + function(drv, "static void nv_drm_event_callback(")
+            + "static void start(struct nv_drm_device *nv_dev) {\n"
+            + section(text, "    INIT_DELAYED_WORK(&nv_dev->hotplug_event_work", "    init_waitqueue_head(&nv_dev->flip_event_wq)")
+            + "}\n"
+            + "static void stop(struct nv_drm_device *nv_dev) {\n"
+            + section(unload, "    atomic_set(&nv_dev->enable_event_handling, false);",
+                      "    /* Clean up output polling */")
+            + "}\n")
+
+
 def display():
     drm = ROOT / "kernel-open/nvidia-drm"
     text = (drm / "nvidia-drm-crtc.c").read_text()
@@ -238,6 +260,7 @@ def main():
                                      ("display", display, ["-DNV_DRM_MODESET_LOCK_ALL_END_ARGUMENT_COUNT=3"]),
                                      ("timers", timers, []),
                                      ("lut", lut, []),
+                                     ("hotplug", hotplug, ["-pthread"]),
                                      ("syncobj", syncobj, []),
                                      ("syncobj", syncobj, ["-DNV_DMA_FENCE_CHAIN_ALLOC_PRESENT"]),
                                      ("pressure", pressure, ["-DNV_PRESSURE_COUNTERS=0"]),

@@ -6,6 +6,12 @@ Clang under ASan and UBSan. It checks:
 
 - Static BAR1 ownership and the complete reuse map/unmap routines with
   allocator faults, shared references, two contexts and untracked ranges.
+- Display event dispatch for all 32 display bits, immediate flip delivery,
+  repeat notifications during publication and topology snapshot lifetime.
+  A pthread pauses publication before it queues hotplug and content protection
+  work during teardown. The test substitutes DRM handlers and workqueue
+  primitives. Real MST, HDCP, ownership transitions and unload need hardware
+  validation. Repeated events for one display can coalesce.
 - Plane matrix ownership, sub-ownership grant refusals and interrupted
   lock acquisition. The lock doubles model both the legacy mutex and
   the DRM helper that writes its result into the caller's status variable.

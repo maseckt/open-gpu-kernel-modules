@@ -3938,6 +3938,9 @@ void nvKmsKapiHandleEventQueueChange
         struct NvKmsKapiEvent kapiEvent = { };
         NvBool err = NV_FALSE;
 
+        /* Kernel clients pass writable snapshot storage directly to NVKMS. */
+        kmsEventParams.reply.event.u.dpyCpTopologyChanged.topology =
+            device->eventTopology;
         if (!nvkms_ioctl_from_kapi(device->pKmsOpen,
                                    NVKMS_IOCTL_GET_NEXT_EVENT,
                                    &kmsEventParams, sizeof(kmsEventParams))) {
