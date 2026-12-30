@@ -58,6 +58,10 @@ jobs:
           python3 tests/pressure/scrub.py
           python3 tools/va/wire.py
           python3 -m unittest discover -s tools/va
+      - name: System allocation paths
+        run: |
+          python3 tests/kakra/alloc.py .
+          python3 tests/kakra/retry.py .
       - name: Replay against requested NVIDIA release
         if: github.event_name == 'workflow_dispatch' && inputs.nvidia_tag != ''
         env:

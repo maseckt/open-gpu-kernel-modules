@@ -437,6 +437,38 @@ static NvBool nv_numa_node_has_memory(int node_id)
         NV_MEMDBG_ADD(ptr, size);             \
     }
 
+/*
+ * For high-order kmalloc() with a vmalloc fallback: no direct reclaim or
+ * compaction at all, the caller would stall for a block it does not need.
+ * kswapd and kcompactd are still woken for the order.
+ */
+#define NV_GFP_NORETRY ((NV_GFP_KERNEL | __GFP_NORETRY | __GFP_NOWARN) & \
+                        ~__GFP_DIRECT_RECLAIM)
+
+#define NV_KMALLOC_NORETRY(ptr, size) \
+    { \
+        (ptr) = kmalloc(size, NV_GFP_NORETRY); \
+        NV_MEMDBG_ADD(ptr, size);              \
+    }
+
+#define NV_KZALLOC_ATOMIC(ptr, size) \
+    { \
+        (ptr) = kzalloc(size, NV_GFP_ATOMIC); \
+        NV_MEMDBG_ADD(ptr, size);             \
+    }
+
+#define NV_KZALLOC_NO_OOM(ptr, size) \
+    { \
+        (ptr) = kzalloc(size, NV_GFP_NO_OOM); \
+        NV_MEMDBG_ADD(ptr, size);             \
+    }
+
+#define NV_KZALLOC_NORETRY(ptr, size) \
+    { \
+        (ptr) = kzalloc(size, NV_GFP_NORETRY); \
+        NV_MEMDBG_ADD(ptr, size);              \
+    }
+
 #define NV_KFREE(ptr, size) \
     { \
         NV_MEMDBG_REMOVE(ptr, size); \
@@ -940,6 +972,7 @@ typedef struct nv_alloc_s {
         NvBool coherent    : 1;
         NvBool carveout    : 1;
         NvBool pool        : 1;
+        NvBool fail_fast   : 1;
     } flags;
     unsigned int   cache_type;
     unsigned int   num_pages;
