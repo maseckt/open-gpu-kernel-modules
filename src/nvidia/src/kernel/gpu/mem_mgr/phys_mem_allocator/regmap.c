@@ -1086,7 +1086,7 @@ static NvS64 _scanContiguousSearchLoop
     NvBool bLocalizedAlloc,
     NvU32 localizedUgpuNum,
     NvBool bSearchEvictable
-    PMA_BLOCK_ARG(NvU32 *blocked)
+    PMA_BLOCK_ARG(PMA_SCAN_TRACE *detail)
 )
 {
     NvU64 frameBaseIdx = alignUpToMod(localStart, frameAlignment, frameAlignmentPadding);
@@ -1184,6 +1184,10 @@ loop_begin:
                 }
 
                 // align up to the next entire stride region
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+                if (detail != NULL && bSearchEvictable)
+                    detail->localSkip = 1;
+#endif
                 frameBaseIdx = alignUpToMod(frameBaseIdx + 1, PMA_LOCALIZED_MEMORY_RESERVE_FRAMES, localizedFrameBase);
 
                 // Put the address into the correct uGPU stride
@@ -1222,6 +1226,10 @@ loop_begin:
                 // If there are no more non-localized pages available, advance frameBaseIdx until we find one
                 if ((pRegmap->localizationState[currentLocalizedRegion].status & LOCALIZATION_STATE_IS_LOCALIZED) != 0)
                 {
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+                    if (detail != NULL && bSearchEvictable)
+                        detail->localSkip = 1;
+#endif
                     frameBaseIdx = (currentLocalizedRegion + 1) * PMA_LOCALIZED_MEMORY_RESERVE_FRAMES + localizedFrameBase;
                     ++currentLocalizedRegion;
 
@@ -1290,8 +1298,8 @@ localized_free_found:
             if (endOffs == 0)
             {
 #if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
-                if (blocked != NULL)
-                    blocked[!!bSearchEvictable] |= 1U << i;
+                if (detail != NULL)
+                    detail->blocked[!!bSearchEvictable] |= 1U << i;
 #endif
                 mask = beginOffs == 0 ? 0 : NV_U64_MAX >> (FRAME_TO_U64_SIZE - beginOffs);
                 NvU64 curMap = pRegmap->map[i][curMapIdx] | mask;
@@ -1336,7 +1344,7 @@ static NvS64 _scanContiguousSearchLoopReverse
     NvU64 frameAlignment,
     NvU64 frameAlignmentPadding,
     NvBool bSearchEvictable
-    PMA_BLOCK_ARG(NvU32 *blocked)
+    PMA_BLOCK_ARG(PMA_SCAN_TRACE *detail)
 )
 {
     NvU64 realAlign = (frameAlignmentPadding + numFrames) & (frameAlignment - 1ll);
@@ -1391,6 +1399,10 @@ loop_begin:
             // If there are no more non-localized pages available, advance frameBaseIdx until we find one
             if ((pRegmap->localizationState[currentLocalizedRegion].status & LOCALIZATION_STATE_IS_LOCALIZED) != 0)
             {
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+                if (detail != NULL && bSearchEvictable)
+                    detail->localSkip = 1;
+#endif
                 frameBaseIdx = currentLocalizedRegion * PMA_LOCALIZED_MEMORY_RESERVE_FRAMES + localizedFrameBase;
                 --currentLocalizedRegion;
 
@@ -1459,8 +1471,8 @@ localized_free_found:
             if (endOffs == 0)
             {
 #if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
-                if (blocked != NULL)
-                    blocked[!!bSearchEvictable] |= 1U << i;
+                if (detail != NULL)
+                    detail->blocked[!!bSearchEvictable] |= 1U << i;
 #endif
                 mask = beginOffs == FRAME_TO_U64_MASK ? 0 : NV_U64_MAX << (1llu + beginOffs);
                 NvU64 curMap = (pRegmap->map[i][curMapIdx]) | mask;
@@ -1981,7 +1993,7 @@ pmaRegmapScanContiguous
     NvU64 *numPagesAlloc,
     NvBool bSkipEvict,
     NvBool bReverseAlloc
-    PMA_BLOCK_ARG(NvU32 *blocked)
+    PMA_BLOCK_ARG(PMA_SCAN_TRACE *detail)
 )
 {
     NvU64 numFrames, localStart, localEnd, framesPerPage;
@@ -2037,6 +2049,10 @@ pmaRegmapScanContiguous
         // Early exit for localized allocations if there is no localized memory available to avoid underflow in addressing math.
         if (localizedFrameCount == 0)
         {
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+            if (detail != NULL)
+                detail->noLocal++;
+#endif
             return NV_ERR_NO_MEMORY;
         }
 
@@ -2049,12 +2065,12 @@ pmaRegmapScanContiguous
     {
         frameFound = _scanContiguousSearchLoop(pRegmap, numFrames, localStart, localEnd,
                                                frameAlignment, frameAlignmentPadding,
-                                               bLocalizedAlloc, localizedUgpuNum, NV_FALSE PMA_BLOCK_ARG(blocked));
+                                               bLocalizedAlloc, localizedUgpuNum, NV_FALSE PMA_BLOCK_ARG(detail));
     }
     else
     {
         frameFound = _scanContiguousSearchLoopReverse(pRegmap, numFrames, localStart, localEnd,
-                                                      frameAlignment, frameAlignmentPadding, NV_FALSE PMA_BLOCK_ARG(blocked));
+                                                      frameAlignment, frameAlignmentPadding, NV_FALSE PMA_BLOCK_ARG(detail));
     }
 
     if (frameFound >= 0)
@@ -2066,6 +2082,29 @@ pmaRegmapScanContiguous
 
     *numPagesAlloc = 0;
 
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+    if (detail != NULL)
+    {
+        if (bSkipEvict)
+            detail->denied++;
+        else
+        {
+            // Necessary geometry only. Do not read the bitmap a second time.
+            if (detail->searches == 0)
+            {
+                detail->firstStart = localStart;
+                detail->firstEnd = localEnd;
+                detail->firstPadding = frameAlignmentPadding;
+            }
+            detail->searches++;
+            if (localStart > localEnd || numFrames > localEnd - localStart + 1)
+                detail->span++;
+            else if (alignUpToMod(localStart, frameAlignment, frameAlignmentPadding) >
+                     localEnd + 1 - numFrames)
+                detail->alignMiss++;
+        }
+    }
+#endif
     if (bSkipEvict) return NV_ERR_NO_MEMORY;
 
     // Loop back to the beginning and continue searching
@@ -2073,12 +2112,12 @@ pmaRegmapScanContiguous
     {
         frameFound = _scanContiguousSearchLoop(pRegmap, numFrames, localStart, localEnd,
                                                frameAlignment, frameAlignmentPadding,
-                                               bLocalizedAlloc, localizedUgpuNum, NV_TRUE PMA_BLOCK_ARG(blocked));
+                                               bLocalizedAlloc, localizedUgpuNum, NV_TRUE PMA_BLOCK_ARG(detail));
     }
     else
     {
         frameFound = _scanContiguousSearchLoopReverse(pRegmap, numFrames, localStart, localEnd,
-                                                      frameAlignment, frameAlignmentPadding, NV_TRUE PMA_BLOCK_ARG(blocked));
+                                                      frameAlignment, frameAlignmentPadding, NV_TRUE PMA_BLOCK_ARG(detail));
     }
 
     if (frameFound >= 0)
@@ -2088,6 +2127,10 @@ pmaRegmapScanContiguous
     }
     else
     {
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        if (detail != NULL)
+            detail->misses++;
+#endif
         return NV_ERR_NO_MEMORY;
     }
 }

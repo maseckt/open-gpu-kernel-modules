@@ -603,7 +603,9 @@ typedef struct PMA_TRACE_SEARCH
     NvU32 evictScans, candidates;
     NvU64 scrubItems;
     SCRUB_TRACE progress;
-    NvU32 blocked[2];
+    PMA_SCAN_TRACE detail;
+    NvU32 retryOff, predictionExit, selectorEnd, badRange;
+    NvU32 cbSeen, otherScan, unexpected, firstRegion;
     NV_STATUS firstScrub;
     NV_STATUS prediction, scan, eviction, scrub;
 } PMA_TRACE_SEARCH;
@@ -626,10 +628,17 @@ _pmaTraceFailure(const PMA_TRACE_SEARCH *t, NV_STATUS status, NvU32 flags,
                   t->freeFrames, t->protectedFrames, t->prediction, t->scans,
                   t->lastPassScans, t->region, t->scan, t->evicts, t->eviction, t->waits, t->scrub,
                   pool, report);
-        NV_PRINTF(LEVEL_WARNING, "PMA retry: tid=%llu bucket=%u report=%u evictScans=%u candidates=%u firstScrub=%x scrubItems=%llu empty=%u loops=%llu late=%u copied=%llu blocked=%x evictBlocked=%x\n",
+        NV_PRINTF(LEVEL_WARNING, "PMA retry: tid=%llu bucket=%u report=%u evictScans=%u candidates=%u firstScrub=%x scrubItems=%llu empty=%u loops=%llu late=%u copied=%llu blocked=%x evictBlocked=%x firstReg=%u lo=%llu hi=%llu pad=%llu\n",
                   tid, pool, report, t->evictScans, t->candidates, t->firstScrub, t->scrubItems,
                   t->progress.empty, t->progress.loops, t->progress.late, t->progress.copied,
-                  t->blocked[0], t->blocked[1]);
+                  t->detail.blocked[0], t->detail.blocked[1], t->firstRegion,
+                  t->detail.firstStart, t->detail.firstEnd, t->detail.firstPadding);
+        NV_PRINTF(LEVEL_WARNING, "PMA eviction: tid=%llu bucket=%u report=%u requestOff=%u retryOff=%u predictExit=%u selectorEnd=%u badRange=%u cbSeen=%x otherScan=%u unexpected=%u denied=%u noLocal=%u searches=%u misses=%u span=%u alignMiss=%u localSkip=%u\n",
+                  tid, pool, report, (NvU32)!!(flags & PMA_ALLOCATE_DONT_EVICT),
+                  t->retryOff, t->predictionExit, t->selectorEnd, t->badRange,
+                  t->cbSeen, t->otherScan, t->unexpected, t->detail.denied,
+                  t->detail.noLocal, t->detail.searches, t->detail.misses,
+                  t->detail.span, t->detail.alignMiss, t->detail.localSkip);
     }
 }
 #endif
@@ -873,6 +882,9 @@ pmaAllocatePages_retry:
 #endif
     if (!tryEvict && (prediction == NV_ERR_NO_MEMORY))
     {
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        trace.predictionExit = 1;
+#endif
         NV_PRINTF(LEVEL_INFO, "Returning OOM from prediction path.\n");
         status = NV_ERR_NO_MEMORY;
         goto normal_exit;
@@ -884,6 +896,9 @@ pmaAllocatePages_retry:
 
         if (regionList[regionIdx] == -1)
         {
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+            trace.selectorEnd = 1;
+#endif
             status = NV_ERR_NO_MEMORY;
             goto normal_exit;
         }
@@ -908,6 +923,9 @@ pmaAllocatePages_retry:
 
         if (rangeStart > rangeEnd)
         {
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+            trace.badRange = 1;
+#endif
             status = NV_ERR_INVALID_ARGUMENT;
             goto normal_exit;
         }
@@ -939,20 +957,31 @@ pmaAllocatePages_retry:
         numPagesAllocatedThisTime = 0;
 #if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
         if (contigFlag && useFunc == pmaRegmapScanContiguous)
+        {
+            if (tryEvict && !trace.detail.searches)
+                trace.firstRegion = regId;
             status = pmaRegmapScanContiguousTrace(pMap, addrBase, rangeStart, rangeEnd,
                 numPagesLeftToAllocate, curPages, pageSize, alignment, localizedFlag, localizedUgpuNum,
-                &numPagesAllocatedThisTime, !tryEvict, reverseFlag, trace.blocked);
+                &numPagesAllocatedThisTime, !tryEvict, reverseFlag, &trace.detail);
+        }
         else
 #endif
             status = (*useFunc)(pMap, addrBase, rangeStart, rangeEnd, numPagesLeftToAllocate,
                 curPages, pageSize, alignment, localizedFlag, localizedUgpuNum, &numPagesAllocatedThisTime, !tryEvict, reverseFlag);
 #if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
         trace.scans++;
+        if (contigFlag && useFunc != pmaRegmapScanContiguous)
+            trace.otherScan++;
         if (tryEvict)
         {
             trace.evictScans++;
+            // Snapshot under pPmaLock. Registration is not a call or a scan gate.
+            if (contigFlag)
+                trace.cbSeen |= (pPma->evictRangeCb != NULL) ? 2U : 1U;
             if (status == NV_ERR_IN_USE)
                 trace.candidates++;
+            else if (status != NV_OK && status != NV_ERR_NO_MEMORY)
+                trace.unexpected++;
         }
         trace.lastPassScans++;
         trace.region = regId;
@@ -1172,6 +1201,9 @@ pmaAllocatePages_retry:
         {
             tryAlloc = NV_FALSE;
             tryEvict = NV_FALSE;
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+            trace.retryOff = 1;
+#endif
             NV_PRINTF(LEVEL_INFO, "Retrying after waiting for scrubber\n");
             goto pmaAllocatePages_retry;
         }

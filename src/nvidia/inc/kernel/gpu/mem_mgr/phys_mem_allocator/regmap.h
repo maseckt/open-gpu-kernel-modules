@@ -268,12 +268,20 @@ NV_STATUS pmaRegmapScanContiguous(
     NvU64 *pagesAllocated, NvBool bSkipEvict, NvBool bReverseAlloc);
 
 #if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+typedef struct PMA_SCAN_TRACE
+{
+    NvU32 blocked[2];
+    NvU32 denied, noLocal, searches, misses;
+    NvU32 span, alignMiss, localSkip;
+    NvU64 firstStart, firstEnd, firstPadding;
+} PMA_SCAN_TRACE;
+
 NV_STATUS pmaRegmapScanContiguousTrace(
     void *pMap, NvU64 addrBase, NvU64 rangeStart, NvU64 rangeEnd,
     NvU64 numPages, NvU64 *freelist, NvU64 pageSize, NvU64 alignment,
     NvBool bLocalizedAlloc, NvU32 localizedUgpuNum,
     NvU64 *pagesAllocated, NvBool bSkipEvict, NvBool bReverseAlloc,
-    NvU32 *blocked);
+    PMA_SCAN_TRACE *detail);
 #endif
 
 /*!

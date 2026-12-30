@@ -69,7 +69,7 @@ holds those pages until all accepted GPU work finishes remains unverified.
 
 ## Reading reports
 
-- Pair `PMA search` and `PMA retry` by module lifetime, bucket, report and
+- Pair `PMA search`, `PMA retry` and `PMA eviction` by module lifetime, bucket, report and
   thread. The two buckets each report at most 32 failures. `waits` counts
   calls, `empty` empty queues, `loops` polling iterations, `late` completions
   confirmed on timeout recheck. `scrubItems` counts entries reported on
@@ -79,6 +79,28 @@ holds those pages until all accepted GPU work finishes remains unverified.
   to unpinned, pinned, evicting, scrubbing, persistent, NUMA reuse and
   blacklist. Skipped maps and nested localization probes are excluded.
   These masks cannot establish the largest eligible contiguous range.
+- For failed non-NUMA contiguous searches, `requestOff` records DONT_EVICT;
+  `retryOff` records the retry after the scrub wait, which disables eviction
+  even on an empty queue. `predictExit`, `selectorEnd` and `badRange` mark
+  early exits (OOM prediction, region-list sentinel and inverted offsets).
+  `denied` counts failed free searches that skipped the eviction loop.
+  `noLocal` counts scans with no localizable frames for a localized request.
+- `evictScans` counts scans with permission. `searches` counts entries into
+  the evictable search, `misses` counts those returning no range. `span`
+  and `alignMiss` count insufficient clipped spans and sufficient spans
+  with no aligned start, respectively. `localSkip` records any observed
+  localization exclusion in that search. Conditions may overlap across
+  regions. Only when `searches` is nonzero, `firstReg`, inclusive `lo`/`hi`
+  and alignment residue `pad` describe the first such search in 64 KiB
+  frames relative to its region. Other counts cover the entire request.
+- `cbSeen` records range callback registration under the PMA lock for
+  permitted scans (bit 0 absent, bit 1 present). Registration does not
+  select candidates. `candidates` counts IN_USE results, `evicts` counts
+  returned contiguous helper calls. Interpret `eviction` only if `evicts`
+  is nonzero: the helper includes scrub handling. `otherScan` counts
+  alternate scan implementations, `unexpected` counts permitted scans
+  returning a status other than OK, NO_MEMORY or IN_USE. Do not infer
+  callback success or ownership from a zero-initialized field.
 - `DMA lineage` compares stored flag words when a previous mapping exists.
   `halFlags` includes local reuse forcing. `VA map rejected` describes
   decoded update inputs. A rejected request cannot establish the old
