@@ -68,6 +68,21 @@ struct CTX_BUF_INFO
 };
 typedef struct CTX_BUF_INFO CTX_BUF_INFO;
 
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+typedef struct CTX_BUF_TRACE
+{
+    NvU64 rounded;
+    NvU64 page;
+    NvU64 failedTotal;
+    NvU32 pool;
+    NvU32 bufId;
+} CTX_BUF_TRACE;
+
+NV_STATUS ctxBufPoolReserveTraced(OBJGPU *pGpu, CTX_BUF_POOL_INFO *pCtxBufPool,
+                                  CTX_BUF_INFO *pBufInfoList, NvU32 bufCount,
+                                  CTX_BUF_TRACE *pTrace);
+#endif
+
 NV_STATUS ctxBufPoolInit(OBJGPU *pGpu, Heap *pHeap, CTX_BUF_POOL_INFO **ppCtxBufPool);
 NV_STATUS ctxBufPoolReserve(OBJGPU *pGpu, CTX_BUF_POOL_INFO *pCtxBufPool, CTX_BUF_INFO *pBufInfoList, NvU32 bufCount);
 NV_STATUS ctxBufPoolTrim(CTX_BUF_POOL_INFO *pCtxBufPool);

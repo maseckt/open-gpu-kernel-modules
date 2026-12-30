@@ -1070,6 +1070,11 @@ pmaRegmapGetLocalizedRegionAllocationCount(void *pMap, NvU64 frameNum)
     return pRegmap->localizationState[regionIndex].allocatedFrameCount;
 }
 
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+#define PMA_BLOCK_ARG(arg) , arg
+#else
+#define PMA_BLOCK_ARG(arg)
+#endif
 static NvS64 _scanContiguousSearchLoop
 (
     PMA_REGMAP *pRegmap,
@@ -1081,6 +1086,7 @@ static NvS64 _scanContiguousSearchLoop
     NvBool bLocalizedAlloc,
     NvU32 localizedUgpuNum,
     NvBool bSearchEvictable
+    PMA_BLOCK_ARG(NvU32 *blocked)
 )
 {
     NvU64 frameBaseIdx = alignUpToMod(localStart, frameAlignment, frameAlignmentPadding);
@@ -1170,7 +1176,7 @@ loop_begin:
                     NvU64 strideRegionStart = alignDownToMod(frameBaseIdx,       PMA_LOCALIZED_MEMORY_RESERVE_FRAMES, strideAlignmentPadding);
                     NvU64 strideRegionEnd   =   alignUpToMod((frameBaseIdx + 1), PMA_LOCALIZED_MEMORY_RESERVE_FRAMES, strideAlignmentPadding) - 1;
                     NvS64 frameFound = _scanContiguousSearchLoop(pRegmap, PMA_LOCALIZED_MEMORY_RESERVE_FRAMES, strideRegionStart, strideRegionEnd,
-                                                                 frameAlignment, frameAlignmentPadding, 0, 0, NV_FALSE);
+                                                                 frameAlignment, frameAlignmentPadding, 0, 0, NV_FALSE PMA_BLOCK_ARG(NULL));
                     if (frameFound >= 0)
                     {
                         break;
@@ -1283,6 +1289,10 @@ localized_free_found:
             //
             if (endOffs == 0)
             {
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+                if (blocked != NULL)
+                    blocked[!!bSearchEvictable] |= 1U << i;
+#endif
                 mask = beginOffs == 0 ? 0 : NV_U64_MAX >> (FRAME_TO_U64_SIZE - beginOffs);
                 NvU64 curMap = pRegmap->map[i][curMapIdx] | mask;
                 frameBaseIdx = latestFree[i] - beginOffs;
@@ -1326,6 +1336,7 @@ static NvS64 _scanContiguousSearchLoopReverse
     NvU64 frameAlignment,
     NvU64 frameAlignmentPadding,
     NvBool bSearchEvictable
+    PMA_BLOCK_ARG(NvU32 *blocked)
 )
 {
     NvU64 realAlign = (frameAlignmentPadding + numFrames) & (frameAlignment - 1ll);
@@ -1447,6 +1458,10 @@ localized_free_found:
             //
             if (endOffs == 0)
             {
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+                if (blocked != NULL)
+                    blocked[!!bSearchEvictable] |= 1U << i;
+#endif
                 mask = beginOffs == FRAME_TO_U64_MASK ? 0 : NV_U64_MAX << (1llu + beginOffs);
                 NvU64 curMap = (pRegmap->map[i][curMapIdx]) | mask;
                 frameBaseIdx = latestFree[i] + FRAME_TO_U64_MASK - beginOffs;
@@ -1582,7 +1597,7 @@ loop_begin:
                     NvU64 strideRegionStart = alignDownToMod(frameBaseIdx,       PMA_LOCALIZED_MEMORY_RESERVE_FRAMES, strideAlignmentPadding);
                     NvU64 strideRegionEnd   =   alignUpToMod((frameBaseIdx + 1), PMA_LOCALIZED_MEMORY_RESERVE_FRAMES, strideAlignmentPadding) - 1;
                     NvS64 frameFound = _scanContiguousSearchLoop(pRegmap, PMA_LOCALIZED_MEMORY_RESERVE_FRAMES, strideRegionStart, strideRegionEnd,
-                                                                 frameAlignment, frameAlignmentPadding, 0, 0, NV_FALSE);
+                                                                 frameAlignment, frameAlignmentPadding, 0, 0, NV_FALSE PMA_BLOCK_ARG(NULL));
                     if (frameFound >= 0)
                     {
                         break;
@@ -1945,8 +1960,13 @@ free_found:
 // Note that these functions only return the free regions but doesn't reserve them
 // therefore locks should not be released after they return until you mark them allocated
 //
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+NV_STATUS
+pmaRegmapScanContiguousTrace
+#else
 NV_STATUS
 pmaRegmapScanContiguous
+#endif
 (
     void *pMap,
     NvU64 addrBase,
@@ -1961,6 +1981,7 @@ pmaRegmapScanContiguous
     NvU64 *numPagesAlloc,
     NvBool bSkipEvict,
     NvBool bReverseAlloc
+    PMA_BLOCK_ARG(NvU32 *blocked)
 )
 {
     NvU64 numFrames, localStart, localEnd, framesPerPage;
@@ -2028,12 +2049,12 @@ pmaRegmapScanContiguous
     {
         frameFound = _scanContiguousSearchLoop(pRegmap, numFrames, localStart, localEnd,
                                                frameAlignment, frameAlignmentPadding,
-                                               bLocalizedAlloc, localizedUgpuNum, NV_FALSE);
+                                               bLocalizedAlloc, localizedUgpuNum, NV_FALSE PMA_BLOCK_ARG(blocked));
     }
     else
     {
         frameFound = _scanContiguousSearchLoopReverse(pRegmap, numFrames, localStart, localEnd,
-                                                      frameAlignment, frameAlignmentPadding, NV_FALSE);
+                                                      frameAlignment, frameAlignmentPadding, NV_FALSE PMA_BLOCK_ARG(blocked));
     }
 
     if (frameFound >= 0)
@@ -2052,12 +2073,12 @@ pmaRegmapScanContiguous
     {
         frameFound = _scanContiguousSearchLoop(pRegmap, numFrames, localStart, localEnd,
                                                frameAlignment, frameAlignmentPadding,
-                                               bLocalizedAlloc, localizedUgpuNum, NV_TRUE);
+                                               bLocalizedAlloc, localizedUgpuNum, NV_TRUE PMA_BLOCK_ARG(blocked));
     }
     else
     {
         frameFound = _scanContiguousSearchLoopReverse(pRegmap, numFrames, localStart, localEnd,
-                                                      frameAlignment, frameAlignmentPadding, NV_TRUE);
+                                                      frameAlignment, frameAlignmentPadding, NV_TRUE PMA_BLOCK_ARG(blocked));
     }
 
     if (frameFound >= 0)
@@ -2070,6 +2091,19 @@ pmaRegmapScanContiguous
         return NV_ERR_NO_MEMORY;
     }
 }
+
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+NV_STATUS pmaRegmapScanContiguous(
+    void *pMap, NvU64 addrBase, NvU64 rangeStart, NvU64 rangeEnd,
+    NvU64 numPages, NvU64 *freeList, NvU64 pageSize, NvU64 alignment,
+    NvBool bLocalizedAlloc, NvU32 localizedUgpuNum,
+    NvU64 *numPagesAlloc, NvBool bSkipEvict, NvBool bReverseAlloc)
+{
+    return pmaRegmapScanContiguousTrace(pMap, addrBase, rangeStart, rangeEnd,
+        numPages, freeList, pageSize, alignment, bLocalizedAlloc, localizedUgpuNum,
+        numPagesAlloc, bSkipEvict, bReverseAlloc, NULL);
+}
+#endif
 
 NV_STATUS
 pmaRegmapScanDiscontiguous

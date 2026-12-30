@@ -196,6 +196,19 @@ NV_STATUS scrubWaitPages(OBJMEMSCRUB *pScrubber, NvU64 chunkSize, NvU64* pages,
  * @returns NV_OK if at least one work is pending in the scrubber list
  *          NV_ERR_NO_MEMORY when no work is pending in the scrubber list
  */
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+typedef struct
+{
+    NvU64 loops;
+    NvU64 copied;
+    NvU32 empty;
+    NvU32 late;
+} SCRUB_TRACE;
+#define SCRUB_TRACE_ARG(arg) , arg
+#else
+#define SCRUB_TRACE_ARG(arg)
+#endif
 NV_STATUS scrubCheckAndWaitForSize (OBJMEMSCRUB *pScrubber, NvU64 numPages,
-                                    NvU64 pageSize, PSCRUB_NODE *ppList, NvU64 *pSize);
+                                    NvU64 pageSize, PSCRUB_NODE *ppList, NvU64 *pSize
+                                    SCRUB_TRACE_ARG(SCRUB_TRACE *pTrace));
 #endif // MEM_SCRUB_H

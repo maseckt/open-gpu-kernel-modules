@@ -203,20 +203,24 @@ dmaAllocMap_IMPL
                         pMapping = NULL;
                 }
             }
-            NV_PRINTF(LEVEL_WARNING, "DMA lineage: client=%x mapper=%x va=%llx new=%u src=%llx len=%llx old=%u oldSrc=%llx oldLen=%llx splits=%u unmaps=%u rs=%u sameRef=%u sameFlags=%u\n",
+            NV_PRINTF(LEVEL_WARNING, "DMA lineage: client=%x mapper=%x va=%llx new=%u src=%llx len=%llx old=%u oldSrc=%llx oldLen=%llx splits=%u unmaps=%u rs=%u sameRef=%u sameFlags=%u rsBase=%llx rsLen=%llx xorFlags=%x xorFlags2=%x targetAS=%u\n",
                       RES_GET_CLIENT_HANDLE(pVirtualMemory), RES_GET_HANDLE(pVirtualMemory), requestedVa,
                       pDmaMappingInfo->trace.serial, pDmaMappingInfo->trace.originOffset,
                       pDmaMappingInfo->trace.originLength, old ? old->trace.serial : 0U,
                       old ? old->trace.originOffset : 0ULL, old ? old->trace.originLength : 0ULL,
                       old ? old->trace.splits : 0U, old ? old->trace.unmaps : 0U, rs,
                       (NvU32)(pMapping && pMemory && pMapping->pMappableRef == RES_GET_REF(pMemory)),
-                      (NvU32)(old && old->Flags == pDmaMappingInfo->Flags && old->Flags2 == pDmaMappingInfo->Flags2));
-            NV_PRINTF(LEVEL_WARNING, "DMA map rejected: client=%x mapper=%x vas=%u offset=%llx base=%llx status=%x device=%x memory=%x va=%llx sameMapperHit=%u dma=%llx-%llx\n",
+                      (NvU32)(old && old->Flags == pDmaMappingInfo->Flags && old->Flags2 == pDmaMappingInfo->Flags2),
+                      pMapping ? pMapping->dmaOffset : 0ULL, pMapping ? pMapping->size : 0ULL,
+                      old ? (old->Flags ^ pDmaMappingInfo->Flags) : 0U,
+                      old ? (old->Flags2 ^ pDmaMappingInfo->Flags2) : 0U,
+                      (NvU32)memdescGetAddressSpace(pDmaMappingInfo->pMemDesc));
+            NV_PRINTF(LEVEL_WARNING, "DMA map rejected: client=%x mapper=%x vas=%u offset=%llx base=%llx status=%x device=%x memory=%x va=%llx sameMapperHit=%u dma=%llx-%llx halFlags=%x halFlags2=%x\n",
                       RES_GET_CLIENT_HANDLE(pVirtualMemory), RES_GET_HANDLE(pVirtualMemory),
                       pVAS->vasUniqueId, pDmaMappingInfo->DmaOffset, baseVirtAddr, status,
                       RES_GET_PARENT_HANDLE(pVirtualMemory), pMemory ? RES_GET_HANDLE(pMemory) : 0U,
                       requestedVa, (NvU32)hit, hit ? pExisting->keyStart : 0ULL,
-                      hit ? pExisting->keyEnd : 0ULL);
+                      hit ? pExisting->keyEnd : 0ULL, dmaAllocMapFlag, dmaAllocMapFlag2);
         }
     }
 #endif

@@ -267,6 +267,15 @@ NV_STATUS pmaRegmapScanContiguous(
     NvBool bLocalizedAlloc, NvU32 localizedUgpuNum,
     NvU64 *pagesAllocated, NvBool bSkipEvict, NvBool bReverseAlloc);
 
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+NV_STATUS pmaRegmapScanContiguousTrace(
+    void *pMap, NvU64 addrBase, NvU64 rangeStart, NvU64 rangeEnd,
+    NvU64 numPages, NvU64 *freelist, NvU64 pageSize, NvU64 alignment,
+    NvBool bLocalizedAlloc, NvU32 localizedUgpuNum,
+    NvU64 *pagesAllocated, NvBool bSkipEvict, NvBool bReverseAlloc,
+    NvU32 *blocked);
+#endif
+
 /*!
  * @brief Scan the list for any space
  *

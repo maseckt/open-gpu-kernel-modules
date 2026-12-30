@@ -31,6 +31,35 @@
 
 #include <linux/tracepoint.h>
 
+#if defined(NV_VA_HISTORY) && NV_VA_HISTORY
+#ifndef NV_VA_SAMPLE_DEFINED
+#define NV_VA_SAMPLE_DEFINED
+struct nv_va_sample {
+    u64 begin, end, ns, offset, size, va, out;
+    u32 pid, tid, client, device, dma, mem, flags, flags2, kind, status, rm;
+    char op;
+};
+#endif
+
+TRACE_EVENT(nvidia_va,
+    TP_PROTO(const struct nv_va_sample *s),
+    TP_ARGS(s),
+    TP_STRUCT__entry(
+        __field_struct(struct nv_va_sample, sample)
+    ),
+    TP_fast_assign(
+        __entry->sample = *s;
+    ),
+    TP_printk("begin=%llx end=%llx ns=%llx op=%c pid=%x tid=%x client=%x device=%x dma=%x mem=%x offset=%llx size=%llx va=%llx out=%llx flags=%x flags2=%x kind=%x status=%x rm=%x",
+        __entry->sample.begin, __entry->sample.end, __entry->sample.ns, __entry->sample.op,
+        __entry->sample.pid, __entry->sample.tid, __entry->sample.client,
+        __entry->sample.device, __entry->sample.dma, __entry->sample.mem,
+        __entry->sample.offset, __entry->sample.size, __entry->sample.va,
+        __entry->sample.out, __entry->sample.flags, __entry->sample.flags2,
+        __entry->sample.kind, __entry->sample.status, __entry->sample.rm)
+);
+#endif
+
 TRACE_EVENT(nvidia_dev_xid,
 
     TP_PROTO(const struct pci_dev *pdev, uint32_t error_code, const char *msg),

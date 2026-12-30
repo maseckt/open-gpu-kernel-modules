@@ -2,7 +2,7 @@ name: RM checks
 
 on:
   push:
-    branches: [patched-620.85.02, experimental, kakra-620]
+    branches: [patched-620.85.02, experimental, kakra-620, diagnostics-620]
   pull_request:
     branches: [patched-620.85.02, experimental]
   workflow_dispatch:
@@ -50,6 +50,13 @@ jobs:
         run: python3 tests/experimental/run.py
       - name: Selected kakra series regressions
         run: python3 tests/kakra/run.py
+      - name: Pressure diagnostics and offline VA analysis
+        run: |
+          python3 tests/pressure/deferred.py
+          python3 tests/pressure/attrs.py .
+          python3 tests/pressure/lineage.py .
+          python3 tools/va/wire.py
+          python3 -m unittest discover -s tools/va
       - name: Replay against requested NVIDIA release
         if: github.event_name == 'workflow_dispatch' && inputs.nvidia_tag != ''
         env:

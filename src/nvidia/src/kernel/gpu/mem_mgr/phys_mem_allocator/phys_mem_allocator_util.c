@@ -52,7 +52,8 @@ NV_STATUS scrubWaitPages(OBJMEMSCRUB *pScrubber, NvU64 chunkSize, NvU64* pages, 
 }
 
 NV_STATUS scrubCheckAndWaitForSize (OBJMEMSCRUB *pScrubber, NvU64 numPages,
-                                    NvU64 pageSize, PSCRUB_NODE *ppList, NvU64 *pSize)
+                                    NvU64 pageSize, PSCRUB_NODE *ppList, NvU64 *pSize
+                                    SCRUB_TRACE_ARG(SCRUB_TRACE *pTrace))
 {
     return NV_OK;
 }

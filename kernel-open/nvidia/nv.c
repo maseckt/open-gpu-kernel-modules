@@ -2645,6 +2645,67 @@ static NV_STATUS nv_validate_ioctls(nvidia_stack_t *sp, unsigned int cmd)
     return nv_validate_ioctl_data(sp, _IOC_NR(cmd), _IOC_SIZE(cmd));
 }
 
+#if defined(NV_VA_HISTORY) && NV_VA_HISTORY
+#include "nv-tracepoint.h"
+
+static atomic64_t nv_va_sequence = ATOMIC64_INIT(0);
+
+/* 620.85.02 NVOS46/47/00 wire layouts. Only read named fields from
+ * the validated kernel copy, after direct/XFER dispatch has converged. */
+static bool nv_va_begin(struct nv_va_sample *s, int cmd, size_t size, const u32 *p)
+{
+    if (!trace_nvidia_va_enabled())
+        return false;
+    if (!((cmd == 0x57 && size == 64) || (cmd == 0x58 && size == 48) ||
+          (cmd == 0x29 && size == 16)))
+        return false;
+
+    memset(s, 0, sizeof(*s));
+    s->pid = current->tgid;
+    s->tid = current->pid;
+    s->client = p[0];
+    s->device = p[1]; /* parent on FREE */
+    s->dma = p[2];    /* object on FREE */
+    if (cmd == 0x57)
+    {
+        s->op = 'M';
+        s->mem = p[3];
+        memcpy(&s->offset, p + 4, 8);
+        memcpy(&s->size, p + 6, 8);
+        s->flags = p[8];
+        s->flags2 = p[9];
+        s->kind = p[10];
+        memcpy(&s->va, p + 12, 8);
+    }
+    else if (cmd == 0x58)
+    {
+        s->op = 'U';
+        s->mem = p[3];
+        s->flags = p[4];
+        memcpy(&s->va, p + 6, 8);
+        memcpy(&s->size, p + 8, 8);
+    }
+    else
+        s->op = 'F';
+    s->begin = atomic64_inc_return(&nv_va_sequence);
+    return true;
+}
+
+static void nv_va_end(struct nv_va_sample *s, const u32 *p, NV_STATUS rm)
+{
+    s->ns = ktime_get_ns();
+    s->end = atomic64_inc_return(&nv_va_sequence);
+    s->rm = rm;
+    if (rm == NV_OK)
+    {
+        s->status = p[s->op == 'M' ? 14 : s->op == 'U' ? 10 : 3];
+        if (s->op == 'M' && s->status == NV_OK)
+            memcpy(&s->out, p + 12, 8);
+    }
+    trace_nvidia_va(s);
+}
+#endif
+
 int
 nvidia_ioctl(
     struct inode *inode,
@@ -2663,6 +2724,10 @@ nvidia_ioctl(
     void *arg_copy = NULL;
     size_t arg_size = 0;
     int arg_cmd;
+#if defined(NV_VA_HISTORY) && NV_VA_HISTORY
+    struct nv_va_sample va_sample;
+    bool va_traced;
+#endif
 
     status = nv_kmem_cache_alloc_stack(&sp);
     if (status != 0)
@@ -3002,7 +3067,14 @@ unlock:
         }
 
         default:
+#if defined(NV_VA_HISTORY) && NV_VA_HISTORY
+            va_traced = nv_va_begin(&va_sample, arg_cmd, arg_size, arg_copy);
+#endif
             rmStatus = rm_ioctl(sp, nv, &nvlfp->nvfp, arg_cmd, arg_copy, arg_size);
+#if defined(NV_VA_HISTORY) && NV_VA_HISTORY
+            if (va_traced)
+                nv_va_end(&va_sample, arg_copy, rmStatus);
+#endif
             status = ((rmStatus == NV_OK) ? 0 : -EINVAL);
             break;
     }

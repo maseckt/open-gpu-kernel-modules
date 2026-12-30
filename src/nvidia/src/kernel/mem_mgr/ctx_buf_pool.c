@@ -264,6 +264,21 @@ ctxBufPoolReserve
     CTX_BUF_INFO      *pBufInfoList,
     NvU32              bufCount
 )
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+{
+    return ctxBufPoolReserveTraced(pGpu, pCtxBufPool, pBufInfoList, bufCount, NULL);
+}
+
+NV_STATUS
+ctxBufPoolReserveTraced
+(
+    OBJGPU            *pGpu,
+    CTX_BUF_POOL_INFO *pCtxBufPool,
+    CTX_BUF_INFO      *pBufInfoList,
+    NvU32              bufCount,
+    CTX_BUF_TRACE     *pTrace
+)
+#endif
 {
     NV_STATUS status = NV_OK;
     NvU64 pageSize;
@@ -290,6 +305,14 @@ ctxBufPoolReserve
         NvU32 poolIndex = ctxBufPoolPageSizeToPoolIndex(pageSize);
         NV_ASSERT_OR_RETURN(poolIndex < POOL_CONFIG_MAX_SUPPORTED, NV_ERR_INVALID_ARGUMENT);
         totalSize[poolIndex] += size;
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        if (pTrace != NULL)
+        {
+            pTrace[i].pool = poolIndex;
+            pTrace[i].rounded = size;
+            pTrace[i].page = pageSize;
+        }
+#endif
         NV_PRINTF(LEVEL_INFO, "Reserving 0x%llx bytes for buf Id = 0x%x in pool with page size = 0x%llx\n", size, i, pageSize);
     }
 
@@ -305,6 +328,17 @@ ctxBufPoolReserve
 done:
     if (status != NV_OK)
     {
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        if (pTrace != NULL)
+        {
+            NvU32 j;
+            for (j = 0; j < bufCount; j++)
+            {
+                if (pTrace[j].pool == i)
+                    pTrace[j].failedTotal = totalSize[i];
+            }
+        }
+#endif
         NV_ASSERT_OK(ctxBufPoolTrim(pCtxBufPool));
         NV_PRINTF(LEVEL_ERROR, "Failed to reserve memory. trimming all pools\n");
     }

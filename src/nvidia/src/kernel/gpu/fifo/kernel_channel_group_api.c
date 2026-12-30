@@ -76,6 +76,9 @@ kchangrpapiConstruct_IMPL
     NvBool                                  bMIGInUse           = NV_FALSE;
     CTX_BUF_INFO                           *bufInfoList         = NULL;
     NvU32                                   bufCount            = 0;
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+    CTX_BUF_TRACE ctxTrace[NV_ENUM_SIZE(GR_CTX_BUFFER)] = {0};
+#endif
     NvBool                                  bReserveMem         = NV_FALSE;
     MIG_INSTANCE_REF                        ref;
     RM_API                                 *pRmApi              = rmapiGetInterface(RMAPI_GPU_LOCK_INTERNAL);
@@ -367,6 +370,9 @@ kchangrpapiConstruct_IMPL
                 {
                     const CTX_BUF_INFO *pBufInfo = kgraphicsGetCtxBufferInfo(pGpu, pKernelGraphics, bufId);
                     bufInfoList[bufCount] = *pBufInfo;
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+                    ctxTrace[bufCount].bufId = bufId;
+#endif
                     NV_PRINTF(LEVEL_INFO, "Reserving 0x%llx bytes for GR ctx bufId = %d\n",
                                   bufInfoList[bufCount].size, bufId);
                     bufCount++;
@@ -404,6 +410,9 @@ kchangrpapiConstruct_IMPL
                 bufInfoList[0].align = RM_PAGE_SIZE;
                 bufInfoList[0].attr  = RM_ATTR_PAGE_SIZE_4KB;
                 bufInfoList[0].bContig = NV_TRUE;
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+                ctxTrace[0].bufId = 0xffffffffU; // Falcon
+#endif
                 NV_PRINTF(LEVEL_INFO, "Reserving 0x%llx bytes for engineType %d (%d) flcn ctx buffer\n",
                               bufInfoList[0].size, gpuGetNv2080EngineType(pKernelChannelGroup->engineType),
                               pKernelChannelGroup->engineType);
@@ -606,8 +615,13 @@ done:
     if ((rmStatus == NV_OK) && bReserveMem)
     {
         // GPU lock should not be held when reserving memory for ctxBufPool
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        NV_CHECK_OK(rmStatus, LEVEL_ERROR,
+            ctxBufPoolReserveTraced(pGpu, pKernelChannelGroup->pCtxBufPool, bufInfoList, bufCount, ctxTrace));
+#else
         NV_CHECK_OK(rmStatus, LEVEL_ERROR,
             ctxBufPoolReserve(pGpu, pKernelChannelGroup->pCtxBufPool, bufInfoList, bufCount));
+#endif
         if (rmStatus != NV_OK)
         {
 #if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
@@ -615,10 +629,21 @@ done:
             if (portAtomicIncrementU32(&reports) <= 32U)
             {
                 OS_THREAD_HANDLE tid = 0;
+                NvU32 j;
                 (void)osGetCurrentThread(&tid);
                 NV_PRINTF(LEVEL_WARNING, "Context reserve failed: client=%x group=%x engine=%x buffers=%u status=%x tid=%llu\n",
                           pParams->hClient, pParams->hResource,
                           (NvU32)pKernelChannelGroup->engineType, bufCount, rmStatus, tid);
+                for (j = 0; j < bufCount; j++)
+                {
+                    if (ctxTrace[j].failedTotal == 0)
+                        continue;
+                    NV_PRINTF(LEVEL_WARNING, "Context pool member: client=%x group=%x tid=%llu bufId=%x raw=%llu align=%llu contig=%u rounded=%llu page=%llu pool=%u total=%llu\n",
+                              pParams->hClient, pParams->hResource, tid, ctxTrace[j].bufId,
+                              bufInfoList[j].size, (NvU64)bufInfoList[j].align,
+                              (NvU32)bufInfoList[j].bContig, ctxTrace[j].rounded,
+                              ctxTrace[j].page, ctxTrace[j].pool, ctxTrace[j].failedTotal);
+                }
             }
 #endif
             // Acquire the lock again for the cleanup path

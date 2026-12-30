@@ -72,7 +72,7 @@ static void      _serviceInterrupts(OBJMEMSCRUB *pScrubber);
 static void      _scrubAddWorkToList(OBJMEMSCRUB  *pScrubber, RmPhysAddr  base, NvU64  size, NvU64  newId);
 static NvU32     _scrubMemory(OBJMEMSCRUB  *pScrubber, RmPhysAddr base, NvU64 size,
                               NvU32 dstCpuCacheAttrib, NvU32 freeToken, NvU32 flags);
-static NV_STATUS _scrubWaitAndSave(OBJMEMSCRUB *pScrubber, PSCRUB_NODE pList, NvLength  itemsToSave);
+static NV_STATUS _scrubWaitAndSave(OBJMEMSCRUB *pScrubber, PSCRUB_NODE pList, NvLength  itemsToSave SCRUB_TRACE_ARG(SCRUB_TRACE *pTrace));
 static NvU64     _scrubGetFreeEntries(OBJMEMSCRUB *pScrubber);
 static NvU64     _scrubCheckAndSubmit(OBJMEMSCRUB *pScrubber, NvU64 pageCount, PSCRUB_NODE  pList,
                                    PSCRUB_NODE pScrubListCopy, NvLength  pagesToScrubCheck, NvU32 flags);
@@ -597,6 +597,7 @@ scrubCheckAndWaitForSize
     NvU64        pageSize,
     PSCRUB_NODE  *ppList,
     NvU64        *pSize
+    SCRUB_TRACE_ARG(SCRUB_TRACE *pTrace)
 )
 {
     PSCRUB_NODE pList        = NULL;
@@ -623,15 +624,23 @@ scrubCheckAndWaitForSize
             goto exit;
         }
 
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        NV_CHECK_OK_OR_GOTO(status, LEVEL_ERROR,
+                            _scrubWaitAndSave(pScrubber, pList, requiredItemsToSave, pTrace), exit);
+#else
         NV_CHECK_OK_OR_GOTO(status,
                             LEVEL_ERROR,
                             _scrubWaitAndSave(pScrubber,
                                               pList,
                                               requiredItemsToSave),
                             exit);
+#endif
     }
     else {
         // since there is no scrub remaining, its upto the user about how to handle that.
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        pTrace->empty++;
+#endif
         status = NV_ERR_NO_MEMORY;
     }
 
@@ -738,12 +747,17 @@ _scrubCheckAndSubmit
         goto exit;
     }
 
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+    NV_CHECK_OK_OR_GOTO(status, LEVEL_ERROR,
+                        _scrubWaitAndSave(pScrubber, pScrubListCopy, pagesToScrubCheck, NULL), exit);
+#else
     NV_CHECK_OK_OR_GOTO(status,
                         LEVEL_ERROR,
                         _scrubWaitAndSave(pScrubber,
                                           pScrubListCopy,
                                           pagesToScrubCheck),
                         exit);
+#endif
 
     for (iter = 0; iter < pageCount; iter++)
     {
@@ -861,6 +875,7 @@ _scrubWaitAndSave
     OBJMEMSCRUB *pScrubber,
     PSCRUB_NODE  pList,
     NvLength     itemsToSave
+    SCRUB_TRACE_ARG(SCRUB_TRACE *pTrace)
 )
 {
     RMTIMEOUT  timeout;
@@ -874,6 +889,10 @@ _scrubWaitAndSave
 
     while (_scrubCheckProgress(pScrubber) < (pScrubber->lastSeenIdByClient + itemsToSave))
     {
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        if (pTrace != NULL)
+            pTrace->loops++;
+#endif
         _serviceInterrupts(pScrubber);
 
         status = gpuCheckTimeout(pGpu, &timeout);
@@ -887,6 +906,10 @@ _scrubWaitAndSave
                 }
                 else
                 {
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+                    if (pTrace != NULL)
+                        pTrace->late++;
+#endif
                     status = NV_OK;
                 }
                 goto done;
@@ -895,6 +918,10 @@ _scrubWaitAndSave
     }
 
     _scrubCopyListItems(pScrubber, pList, itemsToSave);
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+    if (pTrace != NULL)
+        pTrace->copied += itemsToSave;
+#endif
 
 done:
     return status;

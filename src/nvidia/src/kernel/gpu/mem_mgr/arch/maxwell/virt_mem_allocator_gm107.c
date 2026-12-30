@@ -2478,8 +2478,11 @@ dmaUpdateVASpace_GF100
             {
                 static PORT_ATOMIC NvU32 reports;
                 if (portAtomicIncrementU32(&reports) <= 32U)
-                    NV_PRINTF(LEVEL_WARNING, "VA map rejected: vas=%u range=%llx-%llx page=%llu status=%x\n",
-                              pVAS->vasUniqueId, vaLo, vaHi, pageSize, status);
+                    NV_PRINTF(LEVEL_WARNING, "VA map rejected: vas=%u range=%llx-%llx page=%llu status=%x update=%x fmt=%u ro=%u priv=%u noRead=%u noWrite=%u kind=%x plain=%x compr=%u aperture=%u remap=%u\n",
+                              pVAS->vasUniqueId, vaLo, vaHi, pageSize, status, flags,
+                              (NvU32)pFmt->version, readOnly, priv, readDisable, writeDisable,
+                              (NvU32)mapIter.comprInfo.kind, (NvU32)mapIter.kindNoCompr,
+                              (NvU32)mapIter.bCompr, (NvU32)mapIter.aperture, (NvU32)mapFlags.bRemap);
             }
 #endif
             NV_CHECK(LEVEL_ERROR, NV_OK == status);

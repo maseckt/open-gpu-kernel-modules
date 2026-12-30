@@ -600,6 +600,11 @@ typedef struct PMA_TRACE_SEARCH
 {
     NvU64 freeFrames, protectedFrames;
     NvU32 passes, scans, evicts, waits, region, lastPassScans;
+    NvU32 evictScans, candidates;
+    NvU64 scrubItems;
+    SCRUB_TRACE progress;
+    NvU32 blocked[2];
+    NV_STATUS firstScrub;
     NV_STATUS prediction, scan, eviction, scrub;
 } PMA_TRACE_SEARCH;
 
@@ -609,15 +614,22 @@ _pmaTraceFailure(const PMA_TRACE_SEARCH *t, NV_STATUS status, NvU32 flags,
 {
     static PORT_ATOMIC NvU32 reports[2];
     NvU32 pool = (flags == 0xc2U && count == 64 && page == 65536);
-    if (status != NV_OK && (flags & PMA_ALLOCATE_CONTIGUOUS) &&
-        portAtomicIncrementU32(&reports[pool]) <= 32U)
+    if (status != NV_OK && (flags & PMA_ALLOCATE_CONTIGUOUS))
     {
         OS_THREAD_HANDLE tid = 0;
+        NvU32 report = portAtomicIncrementU32(&reports[pool]);
+        if (report > 32U)
+            return;
         (void)osGetCurrentThread(&tid);
-        NV_PRINTF(LEVEL_WARNING, "PMA search: tid=%llu exit=%u status=%x flags=%x count=%llu page=%llu align=%llu passes=%u freeFrames=%llu protected=%llu predict=%x scans=%u finalScans=%u lastRegion=%u scan=%x evicts=%u eviction=%x waits=%u scrub=%x\n",
+        NV_PRINTF(LEVEL_WARNING, "PMA search: tid=%llu exit=%u status=%x flags=%x count=%llu page=%llu align=%llu passes=%u freeFrames=%llu protected=%llu predict=%x scans=%u finalScans=%u lastRegion=%u scan=%x evicts=%u eviction=%x waits=%u scrub=%x bucket=%u report=%u\n",
                   tid, exitPath, status, flags, count, page, alignment, t->passes,
                   t->freeFrames, t->protectedFrames, t->prediction, t->scans,
-                  t->lastPassScans, t->region, t->scan, t->evicts, t->eviction, t->waits, t->scrub);
+                  t->lastPassScans, t->region, t->scan, t->evicts, t->eviction, t->waits, t->scrub,
+                  pool, report);
+        NV_PRINTF(LEVEL_WARNING, "PMA retry: tid=%llu bucket=%u report=%u evictScans=%u candidates=%u firstScrub=%x scrubItems=%llu empty=%u loops=%llu late=%u copied=%llu blocked=%x evictBlocked=%x\n",
+                  tid, pool, report, t->evictScans, t->candidates, t->firstScrub, t->scrubItems,
+                  t->progress.empty, t->progress.loops, t->progress.late, t->progress.copied,
+                  t->blocked[0], t->blocked[1]);
     }
 }
 #endif
@@ -925,10 +937,23 @@ pmaAllocatePages_retry:
         NV_ASSERT(numPagesLeftToAllocate > 0);
 
         numPagesAllocatedThisTime = 0;
-        status = (*useFunc)(pMap, addrBase, rangeStart, rangeEnd, numPagesLeftToAllocate,
-            curPages, pageSize, alignment, localizedFlag, localizedUgpuNum, &numPagesAllocatedThisTime, !tryEvict, reverseFlag);
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        if (contigFlag && useFunc == pmaRegmapScanContiguous)
+            status = pmaRegmapScanContiguousTrace(pMap, addrBase, rangeStart, rangeEnd,
+                numPagesLeftToAllocate, curPages, pageSize, alignment, localizedFlag, localizedUgpuNum,
+                &numPagesAllocatedThisTime, !tryEvict, reverseFlag, trace.blocked);
+        else
+#endif
+            status = (*useFunc)(pMap, addrBase, rangeStart, rangeEnd, numPagesLeftToAllocate,
+                curPages, pageSize, alignment, localizedFlag, localizedUgpuNum, &numPagesAllocatedThisTime, !tryEvict, reverseFlag);
 #if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
         trace.scans++;
+        if (tryEvict)
+        {
+            trace.evictScans++;
+            if (status == NV_ERR_IN_USE)
+                trace.candidates++;
+        }
         trace.lastPassScans++;
         trace.region = regId;
         trace.scan = status;
@@ -1113,8 +1138,12 @@ pmaAllocatePages_retry:
         NV_PRINTF(LEVEL_INFO, "Waiting for scrubber\n");
 
         status = scrubCheckAndWaitForSize(pPma->pScrubObj, numPagesLeftToAllocate,
-                                          pageSize, &pPmaScrubList, &count);
+                                          pageSize, &pPmaScrubList, &count SCRUB_TRACE_ARG(&trace.progress));
 #if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+        if (!trace.waits)
+            trace.firstScrub = status;
+        if (status == NV_OK)
+            trace.scrubItems += count;
         trace.waits++;
         trace.scrub = status;
 #endif
