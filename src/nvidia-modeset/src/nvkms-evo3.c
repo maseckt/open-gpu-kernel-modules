@@ -6842,6 +6842,16 @@ static NvBool EvoForceIdleSatelliteChannelsWithAccel(
                 goto done;
             }
             pAcceleratorState->window[window].overridden = TRUE;
+        }
+    }
+
+    /*
+     * A later GET_ACCL or SET_ACCL failure skips the shared update.
+     * Finish setup for every window before programming the first flip.
+     */
+    for (window = 0; window < pDevEvo->numWindows; window++) {
+        if (pAcceleratorState->window[window].overridden) {
+            NVEvoChannelPtr pChannel = pDevEvo->window[window];
 
             /*
              * Push a flip to null in this channel.
