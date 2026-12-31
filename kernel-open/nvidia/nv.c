@@ -670,6 +670,7 @@ nv_module_state_init(nv_stack_t *sp)
     rc = nv_init_page_pools();
     if (rc != 0)
     {
+        nv_kthread_q_stop(&nv_kthread_q);
         goto exit;
     }
 
@@ -698,6 +699,7 @@ nv_module_state_init(nv_stack_t *sp)
 exit:
     if (rc < 0)
     {
+        flush_work(&nv_deferred_free_work);
         nv_destroy_page_pools();
         nv_lock_destroy_locks(sp, nv);
     }
