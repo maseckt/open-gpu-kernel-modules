@@ -399,21 +399,27 @@ poolAllocate
     //
     if (FLD_TEST_DRF(_RMPOOL, _FLAGS, _AUTO_POPULATE, _ENABLE, pPool->flags))
     {
-        if ((*allocCb)(pPool->callBackInfo.pUpstreamCtx, pPool->upstreamPageSize, 1, pPageHandle) == NV_OK)
+        // Secure the node before taking ownership of an upstream page.
+        POOLNODE *pNode = PORT_ALLOC(pPool->pAllocator, sizeof(*pNode));
+        if (pNode == NULL)
         {
-            POOLNODE *pNode;
-
-            pNode = PORT_ALLOC(pPool->pAllocator, sizeof(*pNode));
-            listPrependExisting(&pPool->freeList, pNode);
-
-            pNode->pageAddr = pPageHandle->address;
-            pNode->bitmap = NV_U64_MAX;
-            pNode->pParent = pPageHandle->pMetadata;
-
-            allocFreeList(pPool, pPageHandle);
-
-            return NV_OK;
+            return NV_ERR_NO_MEMORY;
         }
+
+        if ((*allocCb)(pPool->callBackInfo.pUpstreamCtx, pPool->upstreamPageSize, 1, pPageHandle) != NV_OK)
+        {
+            PORT_FREE(pPool->pAllocator, pNode);
+            return NV_ERR_NO_MEMORY;
+        }
+
+        listPrependExisting(&pPool->freeList, pNode);
+        pNode->pageAddr = pPageHandle->address;
+        pNode->bitmap = NV_U64_MAX;
+        pNode->pParent = pPageHandle->pMetadata;
+
+        allocFreeList(pPool, pPageHandle);
+
+        return NV_OK;
     }
 
     return NV_ERR_NO_MEMORY;
