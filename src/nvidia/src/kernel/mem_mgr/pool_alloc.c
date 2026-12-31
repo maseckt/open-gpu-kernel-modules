@@ -493,8 +493,6 @@ rmMemPoolSetup
 
     portMemSet(pMemReserveInfo, 0, sizeof(*pMemReserveInfo));
 
-    *ppMemReserveInfo = pMemReserveInfo;
-
     pMemReserveInfo->pPma = (PMA *)pCtx;
 
     //
@@ -584,6 +582,8 @@ rmMemPoolSetup
     {
         pMemReserveInfo->bTrimOnFree = NV_TRUE;
     }
+
+    *ppMemReserveInfo = pMemReserveInfo;
 done:
     if (NV_OK != status)
     {

@@ -71,6 +71,8 @@ jobs:
           python3 tests/pressure/cache_ranges.py .
           python3 tests/pressure/trim.py .
           python3 tests/pressure/reserve.py .
+          python3 tests/pressure/pool_setup.py .
+          python3 tests/pressure/pool_cycles.py .
           python3 tests/pressure/tail.py .
       - name: Replay against requested NVIDIA release
         if: github.event_name == 'workflow_dispatch' && inputs.nvidia_tag != ''
