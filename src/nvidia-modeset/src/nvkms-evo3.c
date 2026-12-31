@@ -3031,7 +3031,8 @@ static NVEvoChannelMask ProcessFlipLockUpdates(
 
     /*
      * Kick off each of our update channels, using the full fliplock mask and
-     * hwPin calculated above.
+     * hwPin calculated above. Leave other window immediate updates for
+     * the normal pass, alongside their corresponding window updates.
      */
     nvAssert((flipLockUpdateMask & ~NV_EVO_CHANNEL_MASK_WINDOW_ALL) == 0);
     for (window = 0; window < pDevEvo->numWindows; window++) {
@@ -3050,9 +3051,6 @@ static NVEvoChannelMask ProcessFlipLockUpdates(
                            winImmInterlockMask,
                            transitionWAR,
                            hwPin, TRUE /* releaseElv */);
-        } else {
-            UpdateWindowIMM(pDevEvo->window[window], winImmChannelMask,
-                            winImmInterlockMask, TRUE /* releaseElv */);
         }
     }
     handledMask = flipLockUpdateMask;
@@ -3077,10 +3075,9 @@ void nvEvoUpdateC3(NVDevEvoPtr pDevEvo,
         NVEvoChannelMask coreInterlockMask =
             updateChannelMask & ~noCoreInterlockMask;
         NvU32 flipLockPin = NVC37E_UPDATE_FLIP_LOCK_PIN_LOCK_PIN_NONE;
+        NVEvoChannelMask handledChannels = 0;
 
         if (updateState->subdev[sd].flipLockQualifyingMask) {
-            NVEvoChannelMask handledChannels = 0;
-
             nvAssert((updateState->subdev[sd].flipLockQualifyingMask &
                       ~updateChannelMask) == 0);
             nvAssert((updateState->subdev[sd].flipLockQualifyingMask &
@@ -3122,7 +3119,7 @@ void nvEvoUpdateC3(NVDevEvoPtr pDevEvo,
                                transitionWAR,
                                flipLockPin,
                                releaseElv);
-            } else {
+            } else if ((handledChannels & windowMask) == 0) {
                 UpdateWindowIMM(pDevEvo->window[window], winImmChannelMask,
                                 winImmInterlockMask, releaseElv);
             }
