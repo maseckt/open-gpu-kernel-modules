@@ -71,6 +71,11 @@ holds those pages until all accepted GPU work finishes remains unverified.
 
 ## Reading reports
 
+- `PMA contiguous reserve` samples the top pool before rollback. `poolFree`
+  counts whole free chunks and `poolPartial` counts partially used chunks.
+  For `poolReserve`, `requested` is the shortfall after subtracting whole
+  free chunks. `completed` counts successful upstream allocations in this
+  attempt. These counters do not measure contiguous free VRAM.
 - Pair `PMA search`, `PMA retry` and `PMA eviction` by module lifetime, bucket, report and
   thread. The two buckets each report at most 32 failures. `waits` counts
   calls, `empty` empty queues, `loops` polling iterations, `late` completions

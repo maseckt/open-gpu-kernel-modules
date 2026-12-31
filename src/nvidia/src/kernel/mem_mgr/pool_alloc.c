@@ -291,11 +291,20 @@ err:
             // Sample before rolling back earlier chunks. Other clients can
             // change this total after the failed allocation.
             NvU64 freeBytes = 0;
+            NvU32 poolFree = 0;
+            NvU32 poolPartial = 0;
+            POOLALLOC *pTop = pMemReserveInfo->pPool[pMemReserveInfo->topmostPoolIndex];
+
+            // The caller holds the pool mutex. poolReserve has already
+            // subtracted whole free chunks from the requested count.
+            if (pTop != NULL)
+                poolGetListLength(pTop, &poolFree, &poolPartial, NULL);
             pmaGetFreeMemory(pMemReserveInfo->pPma, &freeBytes);
             OS_THREAD_HANDLE tid = 0;
             (void)osGetCurrentThread(&tid);
-            NV_PRINTF(LEVEL_WARNING, "PMA contiguous reserve: chunk=%llu bytes requested=%llu chunks completed=%llu freeBytes=%llu flags=%x tid=%llu\n",
-                      pageSize, numPages, i, freeBytes, (NvU32)allocOptions.flags, tid);
+            NV_PRINTF(LEVEL_WARNING, "PMA contiguous reserve: chunk=%llu bytes requested=%llu chunks completed=%llu freeBytes=%llu flags=%x tid=%llu poolFree=%u poolPartial=%u\n",
+                      pageSize, numPages, i, freeBytes, (NvU32)allocOptions.flags, tid,
+                      poolFree, poolPartial);
         }
     }
 #endif
