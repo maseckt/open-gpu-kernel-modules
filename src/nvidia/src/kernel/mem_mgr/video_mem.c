@@ -465,6 +465,7 @@ vidmemCopyConstruct
     NV_STATUS          status       = NV_ERR_INVALID_ARGUMENT;
     KernelBus         *pKernelBus    = GPU_GET_KERNEL_BUS(pGpu);
     NvBool             bSrcLockAcquired = NV_FALSE;
+    NvBool             bStaticBar1RefAcquired = NV_FALSE;
 
     if (!rmDeviceGpuLockIsOwner(pGpu->gpuInstance) && !rmGpuLockIsOwner())
     {
@@ -481,7 +482,7 @@ vidmemCopyConstruct
 
         if (status == NV_OK)
         {
-            // nothing
+            bStaticBar1RefAcquired = NV_TRUE;
         }
         else if (status == NV_ERR_NOT_SUPPORTED)
         {
@@ -489,7 +490,7 @@ vidmemCopyConstruct
         }
         else
         {
-            return status;
+            goto done;
         }
     }
 
@@ -504,11 +505,12 @@ vidmemCopyConstruct
                 MEMORY_DESCRIPTOR *pSrcMemDesc = pMemorySrc->pMemDesc;
                 status = heapReference(pGpu, pSrcMemDesc->pHeap, pMemorySrc->HeapOwner,
                                        pSrcMemDesc);
-                NV_ASSERT_OK_OR_RETURN(status);
+                NV_ASSERT(status == NV_OK);
             }
             break;
         default:
-            NV_ASSERT_OR_RETURN(0, NV_ERR_INVALID_ARGUMENT);
+            NV_ASSERT(0);
+            status = NV_ERR_INVALID_ARGUMENT;
             break;
     }
 
@@ -518,6 +520,19 @@ vidmemCopyConstruct
         Memory *pMemory = staticCast(pVideoMemory, Memory);
         pMemory->pCharge = pMemorySrc->pCharge;
         memacctIncrementChargeRefCount(pMemory->pCharge);
+    }
+
+done:
+    // A failed copy does not run vidmemDestruct. Undo only this copy's ref.
+    if (status != NV_OK && bStaticBar1RefAcquired)
+    {
+        NV_STATUS releaseStatus = kbusDecreaseStaticBar1Refcount_HAL(
+            pGpu, pKernelBus, pMemDesc, NULL);
+        if (releaseStatus != NV_OK)
+        {
+            NV_PRINTF(LEVEL_ERROR, "Failed to drop static BAR1 reference: 0x%x\n",
+                      releaseStatus);
+        }
     }
 
     if (bSrcLockAcquired)
