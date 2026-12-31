@@ -157,6 +157,31 @@ static void nv_drm_connector_destroy(struct drm_connector *connector)
     nv_drm_free(nv_connector);
 }
 
+#if !defined(NV_DRM_CONNECTOR_HAS_OVERRIDE_EDID)
+static int nv_drm_detect_edid_override(struct drm_connector *connector)
+{
+    LIST_HEAD(saved_modes);
+    struct drm_display_mode *mode, *tmp;
+    int count;
+
+    /*
+     * Detect runs under mode_config.mutex. NVKMS only needs the EDID
+     * blob here. Keep existing modes out of the EDID parser: preferred
+     * mode quirks can change flags on entries already in probed_modes.
+     */
+    list_splice_init(&connector->probed_modes, &saved_modes);
+    count = drm_edid_override_connector_update(connector);
+
+    list_for_each_entry_safe(mode, tmp, &connector->probed_modes, head) {
+        list_del(&mode->head);
+        drm_mode_destroy(connector->dev, mode);
+    }
+
+    list_splice_init(&saved_modes, &connector->probed_modes);
+    return count;
+}
+#endif
+
 static bool
 __nv_drm_detect_encoder(struct NvKmsKapiDynamicDisplayParams *pDetectParams,
                         struct drm_connector *connector,
@@ -200,15 +225,15 @@ __nv_drm_detect_encoder(struct NvKmsKapiDynamicDisplayParams *pDetectParams,
 #if defined(NV_DRM_CONNECTOR_HAS_OVERRIDE_EDID)
     if (connector->override_edid) {
 #else
-    if (drm_edid_override_connector_update(connector) > 0) {
+    if (nv_drm_detect_edid_override(connector) > 0) {
 #endif
         const struct drm_property_blob *edid = connector->edid_blob_ptr;
 
-        if (edid->length <= sizeof(pDetectParams->edid.buffer)) {
+        if (edid != NULL && edid->length <= sizeof(pDetectParams->edid.buffer)) {
             memcpy(pDetectParams->edid.buffer, edid->data, edid->length);
             pDetectParams->edid.bufferSize = edid->length;
             pDetectParams->overrideEdid = NV_TRUE;
-        } else {
+        } else if (edid != NULL) {
             WARN_ON(edid->length >
                     sizeof(pDetectParams->edid.buffer));
         }
