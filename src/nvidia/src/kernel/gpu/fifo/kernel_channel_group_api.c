@@ -653,6 +653,9 @@ done:
             // Acquire the lock again for the cleanup path
             NV_ASSERT_OK_OR_RETURN(rmDeviceGpuLocksAcquire(pGpu, GPUS_LOCK_FLAGS_NONE, RM_LOCK_MODULES_FIFO));
             bLockAcquired = NV_TRUE;
+            // Reservation runs after the original owner was linked. A failed
+            // constructor will not run the API destructor to remove it.
+            listClear(&pKernelChannelGroup->apiObjList);
             goto failed;
         }
     }
