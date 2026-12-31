@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <errno.h>
+#define PAGE_SIZE 4096
 typedef unsigned long long NvU64;
 typedef int NvBool;
 enum { NV_OK, NV_GEM_ALLOC_NO_SCANOUT, NVKMS_KAPI_ALLOCATION_TYPE_OFFSCREEN,

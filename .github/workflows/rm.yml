@@ -76,6 +76,7 @@ jobs:
           python3 tests/pressure/pool_node.py .
           python3 tests/pressure/pool_handle.py .
           python3 tests/pressure/eviction_bounds.py .
+          python3 tests/pressure/gem_alignment.py .
           python3 tests/pressure/tail.py .
       - name: Replay against requested NVIDIA release
         if: github.event_name == 'workflow_dispatch' && inputs.nvidia_tag != ''

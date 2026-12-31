@@ -653,6 +653,13 @@ int nv_drm_gem_alloc_nvkms_memory_ioctl(struct drm_device *dev,
         goto failed;
     }
 
+    /* The GEM initializer rejects these sizes even if RM succeeds.
+     * Keep the existing wrapper allocation error precedence. */
+    if (p->memory_size % PAGE_SIZE) {
+        ret = -EINVAL;
+        goto nvkms_alloc_memory_failed;
+    }
+
     allocParams.layout = p->block_linear ?
         NvKmsSurfaceMemoryLayoutBlockLinear : NvKmsSurfaceMemoryLayoutPitch;
     allocParams.type = (p->flags & NV_GEM_ALLOC_NO_SCANOUT) ?
