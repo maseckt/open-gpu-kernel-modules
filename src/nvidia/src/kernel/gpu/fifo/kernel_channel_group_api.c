@@ -646,6 +646,10 @@ done:
                 }
             }
 #endif
+            // The reservation list is no longer needed, even if relocking fails.
+            portMemFree(bufInfoList);
+            bufInfoList = NULL;
+
             // Acquire the lock again for the cleanup path
             NV_ASSERT_OK_OR_RETURN(rmDeviceGpuLocksAcquire(pGpu, GPUS_LOCK_FLAGS_NONE, RM_LOCK_MODULES_FIFO));
             bLockAcquired = NV_TRUE;
