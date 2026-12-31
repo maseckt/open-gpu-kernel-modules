@@ -767,6 +767,7 @@ rmMemPoolAllocate
     else
     {
         pPageHandle = listAppendNew(pPageHandleList);
+        status = NV_ERR_NO_MEMORY;
         NV_ASSERT_OR_GOTO((NULL != pPageHandle), done);
 
         status = poolAllocate(pMemReserveInfo->pPool[poolIndex], pPageHandle);
