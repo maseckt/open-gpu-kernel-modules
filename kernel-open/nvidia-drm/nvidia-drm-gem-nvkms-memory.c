@@ -33,6 +33,9 @@
 #include <drm/drm_prime.h>
 
 #include <linux/io.h>
+#if !defined(NV_BSD)
+#include <linux/ratelimit.h>
+#endif
 #if defined(NV_KMS_PRESSURE_TRACE) && NV_KMS_PRESSURE_TRACE
 #include <linux/sched.h>
 #endif
@@ -624,6 +627,11 @@ int nv_drm_gem_alloc_nvkms_memory_ioctl(struct drm_device *dev,
 {
     struct nv_drm_device *nv_dev = to_nv_device(dev);
     struct drm_nvidia_gem_alloc_nvkms_memory_params *p = data;
+#if !defined(NV_BSD)
+    /* Adapted from kakra #115. Do not let fallback notices suppress errors. */
+    static DEFINE_RATELIMIT_STATE(fallback_log, 10 * HZ, 5);
+    static DEFINE_RATELIMIT_STATE(failure_log, 10 * HZ, 5);
+#endif
 #if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
     bool videoFallback = false;
 #endif
@@ -683,9 +691,11 @@ int nv_drm_gem_alloc_nvkms_memory_ioctl(struct drm_device *dev,
         if (videoFallback)
             NV_PRESSURE_EVENT(GEM_SYSMEM_FALLBACK, p->memory_size);
 #endif
-        NV_DRM_DEV_LOG_INFO(
-                nv_dev,
-                "Failed to allocate NVKMS video memory for GEM object, trying to fall back to sysmem");
+#if !defined(NV_BSD)
+        if (__ratelimit(&fallback_log))
+#endif
+            NV_DRM_DEV_LOG_INFO(nv_dev,
+                "Failed to allocate NVKMS memory for GEM object, trying sysmem");
         allocParams.useVideoMemory = false;
         pMemory = nvKms->allocateMemory(nv_dev->pDevice, &allocParams);
 #if defined(NV_PRESSURE_COUNTERS) && NV_PRESSURE_COUNTERS
@@ -704,8 +714,11 @@ int nv_drm_gem_alloc_nvkms_memory_ioctl(struct drm_device *dev,
     if (pMemory == NULL) {
         NV_PRESSURE_EVENT(GEM_ALLOC_FAIL, p->memory_size);
         ret = -EINVAL;
-        NV_DRM_DEV_LOG_ERR(nv_dev,
-                           "Failed to allocate NVKMS memory for GEM object");
+#if !defined(NV_BSD)
+        if (__ratelimit(&failure_log))
+#endif
+            NV_DRM_DEV_LOG_ERR(nv_dev,
+                               "Failed to allocate NVKMS memory for GEM object");
         goto nvkms_alloc_memory_failed;
     }
 
