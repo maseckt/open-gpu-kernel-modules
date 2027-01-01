@@ -50,6 +50,10 @@ jobs:
         run: python3 tests/rm/test-gsp.py src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c
       - name: Experimental DRM, NVKMS, PCIe and GSP regressions
         run: python3 tests/experimental/run.py
+      - name: DisplayPort group lifetime and FlipLock teardown
+        run: |
+          python3 tests/experimental/display.py . dp
+          python3 tests/experimental/display.py . flip
       - name: Selected kakra series regressions
         run: python3 tests/kakra/run.py
       - name: Pressure diagnostics and offline VA analysis
