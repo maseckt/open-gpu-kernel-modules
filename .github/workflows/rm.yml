@@ -34,6 +34,8 @@ jobs:
           clang --version
       - name: Replay driver series and check RM syntax
         run: python3 tests/rm/check-series.py
+      - name: Check Release pressure message filters
+        run: python3 tests/rm/test-rmmsg.py
       - name: GPU lock cleanup and range guards
         run: python3 tests/rm/test-guards.py .
       - name: DMA registration and split rollback

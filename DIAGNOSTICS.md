@@ -14,6 +14,28 @@ signatures. `NV_VA_HISTORY=1` enables the optional `nvidia:nvidia_va`
 tracepoint in kernel-open. Both are off by default. Keep captures private:
 they include process and thread IDs, handles and GPU virtual addresses.
 
+## Release RM warning filters
+
+On this branch `NV_RM_PRESSURE_TRACE` is a C macro. Include
+`-DNV_RM_PRESSURE_TRACE=1` in the RM compiler flags (for example via
+`EXTRA_CFLAGS`). The Release message filter can still suppress warnings.
+Generate the `NVreg_RmMsg` **value** from the exact patched source tree
+with the C compiler used for RM:
+
+```sh
+python3 tools/rmmsg.py --cc gcc
+python3 tools/rmmsg.py --cc clang --group all
+```
+
+The default selects four PMA reports: contiguous reserve, search, retry
+and eviction. `--group all` selects all 19 pressure warning sites, including
+VA, DMA, RS and context reports. Pick one invocation matching your compiler
+and desired scope. The tool only preprocesses sources and prints a value.
+It uses the common RM flags from this tree. Regenerate after source or
+compiler changes: GCC and Clang can report different lines for the same
+multiline `NV_PRINTF`. A missing message alone cannot establish that the
+path was skipped. Per-site limits and log collection still matter.
+
 ## Host memory experiments
 
 The allocation changes from `26dadcbc` apply even with tracing
