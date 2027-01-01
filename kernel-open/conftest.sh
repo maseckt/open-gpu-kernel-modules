@@ -2080,6 +2080,14 @@ compile_test() {
 
         ;;
 
+        wq_percpu_present)
+            CODE="
+            #include <linux/workqueue.h>
+            int conftest_wq_percpu = WQ_PERCPU;
+            "
+            compile_check_conftest "$CODE" "NV_WQ_PERCPU_PRESENT" "" "types"
+        ;;
+
         foll_longterm_present)
             #
             # Determine if FOLL_LONGTERM enum is present or not

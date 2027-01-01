@@ -256,6 +256,7 @@ NV_CONFTEST_TYPE_COMPILE_TESTS += dma_addr_unencrypted
 NV_CONFTEST_TYPE_COMPILE_TESTS += dma_attr_require_coherent
 NV_CONFTEST_TYPE_COMPILE_TESTS += device_has_tdi_enabled
 NV_CONFTEST_TYPE_COMPILE_TESTS += memory_failure_queue_has_trapno_arg
+NV_CONFTEST_TYPE_COMPILE_TESTS += wq_percpu_present
 NV_CONFTEST_TYPE_COMPILE_TESTS += foll_longterm_present
 NV_CONFTEST_TYPE_COMPILE_TESTS += bus_type_has_iommu_ops
 NV_CONFTEST_TYPE_COMPILE_TESTS += of_property_for_each_u32_has_internal_args

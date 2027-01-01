@@ -584,7 +584,11 @@ nv_module_resources_init(nv_stack_t **sp)
         goto exit;
     }
 
+#if defined(NV_WQ_PERCPU_PRESENT)
+    nv_account_mm_wq = alloc_workqueue("nv_account_mm", WQ_MEM_RECLAIM | WQ_PERCPU, 0);
+#else
     nv_account_mm_wq = alloc_workqueue("nv_account_mm", WQ_MEM_RECLAIM, 0);
+#endif
     if (nv_account_mm_wq == NULL)
         rc = -ENOMEM;
 
