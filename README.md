@@ -17,8 +17,12 @@ reports `620.85.02`. Record the Git commit to identify the exact build.
 The driver removes lost DisplayPort devices from inactive groups and clears
 armed FlipLock state when it removes a lock group.
 
-The driver also checks DMA ranges,
-cleans up partial memory pool allocations and handles rejected display commits.
+On `diagnostics-620`, the resource server also [preserves an exact local
+mapping](PATCHES.md#vas-lookup-failure-during-unmap) if VAS lookup fails
+before an explicit size-zero unmap. The caller receives the original error.
+
+The driver checks DMA ranges, cleans up partial memory pool allocations
+and handles rejected display commits.
 On kernels that provide `WQ_PERCPU`, `nv_account_mm` uses that flag.
 
 The source already includes the [DMA split](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1733)

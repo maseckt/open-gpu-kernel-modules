@@ -9,6 +9,9 @@ Revision numbers identify changes in this fork. All entries use NVIDIA's
   references to lost DisplayPort devices even when an attach stopped early.
 - [#1714](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1714) clears
   FlipLock state on affected heads when the driver removes a lock group.
+- ResServ restores the original mapping when VAS lookup fails before an
+  explicit size-zero unmap of an exact local DMA mapping. The lookup error
+  reaches the caller. Automatic teardown follows the existing path.
 - DMA rollback uses the mapped address. RM checks partial unmap bounds
   and PMA checks the range it can search for eviction candidates.
 - The allocator unwinds incomplete pool setup. Scrub callers keep completed

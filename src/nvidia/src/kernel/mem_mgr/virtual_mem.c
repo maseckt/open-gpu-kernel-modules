@@ -1636,7 +1636,26 @@ virtmemUnmapFrom_IMPL
 
     status = vaspaceGetByHandleOrDeviceDefault(pClient, hBroadcastDevice, pVirtualMemory->hVASpace, &pVas);
     if (status != NV_OK)
+    {
+        // No unmap has started. ResServ needs an explicit retention signal
+        // for size-zero requests, which it expanded to the full RS interval.
+        // Keep automatic teardown and remote or special mappings unchanged.
+        if (pParams->pbRetained != NULL && !pMemory->bRpcAlloc &&
+            pVirtualMemory->bReserveVaOnAlloc && !bIsIndirectPeer)
+        {
+            pDmaMappingInfo = intermapGetDmaMapping(pVirtualMemory, dmaOffset);
+            if (pDmaMappingInfo != NULL && pDmaMappingInfo->pMemDesc != NULL &&
+                pDmaMappingInfo->DmaOffset == dmaOffset &&
+                pDmaMappingInfo->pMemDesc->Size == pParams->size &&
+                !pDmaMappingInfo->bP2P &&
+                FLD_TEST_DRF(OS46, _FLAGS, _P2P_ENABLE, _NONE, pDmaMappingInfo->Flags) &&
+                !FLD_TEST_DRF(OS46, _FLAGS, _KERNEL_MAPPING, _ENABLE, pDmaMappingInfo->Flags))
+            {
+                *pParams->pbRetained = NV_TRUE;
+            }
+        }
         return status;
+    }
 
     // Get DMA mapping info.
     pDmaMappingInfo = intermapGetDmaMapping(pVirtualMemory, dmaOffset);

@@ -19,7 +19,7 @@ export ASAN_OPTIONS=detect_leaks=1
 export UBSAN_OPTIONS=halt_on_error=1
 python3 tests/rm/check-series.py
 python3 tests/rm/test-rmmsg.py
-for test in guards split flags vas unmap; do
+for test in guards split flags vas unmap vas-retention; do
     python3 "tests/rm/test-$test.py" .
 done
 python3 tests/rm/test-gsp.py src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c
@@ -37,14 +37,20 @@ the script from extracting a function. Check the first diagnostic.
 | [flags](tests/rm/test-flags.py) | Six automatic cleanups, six failed-map rollbacks and four explicit requests per ResServ configuration |
 | [vas](tests/rm/test-vas.py) | 12 pre-walk cases and three simulated late TLB failures |
 | [unmap](tests/rm/test-unmap.py) | Range alignment, shifted full unmaps, metadata copying and retention on failure |
+| [VAS lookup failure](tests/rm/test-vas-retention.py) | Six VAS lookup errors and 258 controls per trace setting, with the original error returned to the caller |
 | [gsp](tests/rm/test-gsp.py) | 36 combinations of timeout count, callback presence and poll result |
 
-The split, flags and message filter tests use ASan and UBSan. The other
-RM fragment tests use UBSan.
+The split, flags, VAS retention and message filter tests use ASan and
+UBSan. The other RM fragment tests use UBSan. The retention test runs with
+`NV_RM_PRESSURE_TRACE` set to both 0 and 1. It models one ResServ entry
+and a DMA lookup. An exact local size-zero request must keep the original
+entry on lookup failure. The controls include automatic teardown, sized
+requests, mismatched ranges, RPC, indirect peers, P2P and kernel mappings.
 
 Expect `Known limitation: 3 TLB errors` from the VAS test. It checks that
 a simulated invalidation failure can occur after the mapping tree changes.
-See [rollback limits](PATCHES.md#review-boundaries).
+See [rollback limits](PATCHES.md#review-boundaries). The VAS retention test
+covers a different failure, before unmap begins.
 
 ## Run the integration suites
 

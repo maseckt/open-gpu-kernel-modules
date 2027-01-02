@@ -27,6 +27,19 @@ flag keep the existing workqueue setup.
   frame lock ownership masks and schedules one synchronous kickoff per
   affected display device.
 
+### VAS lookup failure during unmap
+
+For an explicit size-zero request, the resource server, ResServ, looks up
+the exact start address and passes the full interval to RM. If the VAS
+lookup fails before unmap begins, RM can tell ResServ to restore the entry.
+The caller still receives the lookup error.
+
+This path requires reserved VA, a local DMA record at the same address
+and a memory descriptor whose size matches the interval. Automatic teardown,
+RPC allocations, indirect peers, P2P and kernel mappings keep their previous
+behavior. The [regression test](tests/rm/test-vas-retention.py) exercises
+these conditions.
+
 ## What happens when an unmap fails?
 
 ResServ, the DMA tree and the GPU virtual address space each track a
@@ -48,8 +61,7 @@ records inconsistent. The explicit local path orders the work as follows:
 
 ## Review boundaries
 
-- A VAS lookup error before an explicit size-zero unmap can still cause
-  ResServ to discard its mapping record. The GVAS teardown loop can also retry a
+- The GVAS teardown loop can retry a
   failed unmap indefinitely. See [issue 1747](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1747)
   for the teardown problem.
 - Tree replacement assumes exclusive access. Reentrant readers need separate
