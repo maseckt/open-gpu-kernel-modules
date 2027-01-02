@@ -128,6 +128,9 @@ struct _PMA
     pmaEvictRangeCb_t       evictRangeCb;                       // Contiguous eviction callback
     NvU64                   frameAllocDemand;                   // Frame count of allocations in-process
     NvBool                  bForcePersistence;                  // Force all allocations to persist across suspend/resume
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE && defined(NV_PMA_REGION_TRACE) && NV_PMA_REGION_TRACE
+    NvBool                  bUsedLocalization;                  // Disable range tracing after the first localized commit
+#endif
     PMA_STATS               pmaStats;                           // PMA statistics used for client heuristics
 
     // Scrubber related states

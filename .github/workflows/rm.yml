@@ -65,6 +65,7 @@ jobs:
           python3 tests/pressure/lineage.py .
           python3 tests/pressure/scrub.py
           python3 tests/pressure/eviction.py .
+          python3 tests/pressure/pma_reports.py
           python3 tools/va/wire.py
           python3 -m unittest discover -s tools/va
       - name: System allocation paths

@@ -1299,7 +1299,11 @@ localized_free_found:
             {
 #if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
                 if (detail != NULL)
+                {
                     detail->blocked[!!bSearchEvictable] |= 1U << i;
+                    if (bSearchEvictable && !detail->firstBlockPlusOne)
+                        detail->firstBlockPlusOne = latestFree[i] + 1;
+                }
 #endif
                 mask = beginOffs == 0 ? 0 : NV_U64_MAX >> (FRAME_TO_U64_SIZE - beginOffs);
                 NvU64 curMap = pRegmap->map[i][curMapIdx] | mask;
@@ -1472,7 +1476,11 @@ localized_free_found:
             {
 #if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
                 if (detail != NULL)
+                {
                     detail->blocked[!!bSearchEvictable] |= 1U << i;
+                    if (bSearchEvictable && !detail->firstBlockPlusOne)
+                        detail->firstBlockPlusOne = curId + 1;
+                }
 #endif
                 mask = beginOffs == FRAME_TO_U64_MASK ? 0 : NV_U64_MAX << (1llu + beginOffs);
                 NvU64 curMap = (pRegmap->map[i][curMapIdx]) | mask;

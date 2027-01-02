@@ -274,6 +274,7 @@ typedef struct PMA_SCAN_TRACE
     NvU32 denied, noLocal, searches, misses;
     NvU32 span, alignMiss, localSkip;
     NvU64 firstStart, firstEnd, firstPadding;
+    NvU64 firstBlockPlusOne;
 } PMA_SCAN_TRACE;
 
 NV_STATUS pmaRegmapScanContiguousTrace(

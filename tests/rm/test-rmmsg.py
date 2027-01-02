@@ -51,13 +51,23 @@ static void check(const char *file, int n, int expect) {
 int main(void) {
 """
 with tempfile.TemporaryDirectory() as tmp:
-    for cc in ("gcc", "clang"):
-        assert not rmmsg.sites(cc, False)
-        sites = rmmsg.sites(cc, True)
-        assert len(sites) == 19
+    for cc, region in ((cc, r) for cc in ("gcc", "clang") for r in (False, True)):
+        assert not rmmsg.sites(cc, False, region)
+        sites = rmmsg.sites(cc, True, region)
+        assert len(sites) == 20 + region
+        assert {k for k in sites if k.startswith("PMA ")} == {
+            "PMA contiguous reserve", "PMA search", "PMA retry", "PMA eviction", "PMA sample"
+        } | ({"PMA range"} if region else set())
         test = code
-        for group, expected in (("", 0), ("pma", 4), ("all", 19)):
+        for group, expected in (("", 0), ("pma", 5 + region), ("all", 20 + region)):
             rules = rmmsg.rules(sites, group) if group else ""
+            if group:
+                cmd = [sys.executable, "-B", root / "tools/rmmsg.py", "--cc", cc]
+                if group == "all":
+                    cmd.extend(["--group", "all"])
+                if region:
+                    cmd.append("--region")
+                assert subprocess.check_output(cmd, text=True).strip() == rules
             test += f'_Static_assert(sizeof("{rules}") <= sizeof(RmMsg),"size"); strcpy(RmMsg,"{rules}");\n'
             hits = 0
             for label, (file, line) in sites.items():
@@ -70,4 +80,4 @@ with tempfile.TemporaryDirectory() as tmp:
                         "-fno-sanitize-recover=all", "-x", "c", "-", "-o", exe],
                        input=test + "}\n", text=True, check=True)
         subprocess.run([exe], check=True)
-        print(cc, "Release: default 0, PMA 4, all 19")
+        print(cc, f"Release: default 0, PMA {5+region}, all {20+region}")

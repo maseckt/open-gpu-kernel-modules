@@ -79,10 +79,15 @@ typedef struct {NvU32 empty,late;NvU64 loops,copied;} SCRUB_TRACE;
 #define PMA_ALLOCATE_DONT_EVICT 1
 #define PORT_ATOMIC
 #define portAtomicIncrementU32(x) (++*(x))
+#define portAtomicCompareAndSwapU32(p,n,o) __sync_bool_compare_and_swap(p,o,n)
 #define osGetCurrentThread(x) 0
 static char msg[2048];
 #define NV_PRINTF(l,...) do {size_t n=strlen(msg); int len=snprintf(msg+n,sizeof(msg)-n,__VA_ARGS__); assert(len>0 && len<400);} while(0)
-""" + section(alloc, "typedef struct PMA_TRACE_SEARCH", "#endif")
+"""
+if "typedef struct PMA_REGION_TRACE" in alloc:
+    prefix += section(alloc, "#if defined(NV_PMA_REGION_TRACE)", "\n#endif\n\nNV_STATUS\npmaAllocatePages")
+else:
+    prefix += section(alloc, "typedef struct PMA_TRACE_SEARCH", "#endif")
 code = prefix + r"""
 int main(void){
     unsigned failures=0,cases=0;
@@ -180,6 +185,7 @@ static unsigned run(unsigned mode){
         void *evictRangeCb,*pRegions[1];
         __typeof__(desc) *pRegDescriptors[1];
         struct {NvU64 numFreeFrames,numFreeFramesProtected;} pmaStats;
+        NvBool bUsedLocalization;
     } obj={1,2,1,(mode&8)?&m:NULL,{&m},{&desc},{0,0}},*pPma=&obj;
     struct {NvU64 physBegin,physEnd;} opts={0},*allocationOptions=&opts;
     unsigned flags=(mode&16?0x242:0xc2)|((mode>>1)&1);
@@ -223,13 +229,18 @@ int main(int argc,char **argv){
     printf("retry paths %u..%u passed\n",start,start+31);
 }
 """
-with tempfile.TemporaryDirectory() as tmp:
-    for cc in ("gcc","clang"):
+def run_tests(tmp):
+    for cc, region in ((cc, r) for cc in ("gcc", "clang") for r in (0, 1)):
         exe = Path(tmp)/cc
         subprocess.run([cc,"-O1","-no-pie","-fsanitize=address,undefined",
                         "-fno-sanitize-recover=all","-DNV_RM_PRESSURE_TRACE=1",
+                        f"-DNV_PMA_REGION_TRACE={region}",
                         "-Werror=format","-x","c","-","-o",exe],input=code,text=True,check=True)
         assert subprocess.run([exe]).returncode == int("--baseline" in sys.argv)
         if updated:
             for start in ("0","32"):
                 subprocess.run([exe,start],check=True)
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        run_tests(tmp)

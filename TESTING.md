@@ -131,6 +131,7 @@ driver selects an allocator, clears memory, sets GFP flags and unwinds errors.
 ```sh
 python3 tests/pressure/deferred.py
 python3 tests/pressure/scrub.py
+python3 tests/pressure/pma_reports.py
 python3 tests/pressure/account_queue.py
 for test in attrs lineage eviction gem free_worker blocks cache_ranges trim reserve \
             pool_setup pool_cycles pool_node pool_handle eviction_bounds \

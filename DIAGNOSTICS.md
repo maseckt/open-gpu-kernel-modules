@@ -6,13 +6,14 @@ Record the source revision, compiler and build flags with each capture.
 
 ## Choose what to record
 
-All four switches default to off. Start with a clean build and use the
+All five switches default to off. Start with a clean build and use the
 same settings across translation units. Tracing changes internal DMA
 structures and scrub function signatures.
 
 | Setting | Where to set it | What it records |
 | --- | --- | --- |
 | `-DNV_RM_PRESSURE_TRACE=1` | RM compiler flags, for example `EXTRA_CFLAGS` | RM warnings for PMA, VA, DMA, ResServ and context operations |
+| `-DNV_PMA_REGION_TRACE=1` | RM compiler flags, with `NV_RM_PRESSURE_TRACE=1` | Complete physical 2 MiB groups in a failed PMA search range |
 | `NV_KMS_PRESSURE_TRACE=1` | Make variable for NVKMS and DRM | Display allocation failures and GEM fallback results |
 | `NV_PRESSURE_COUNTERS=1` | Make variable for RM and kernel interfaces | Module counters and system memory statistics in procfs |
 | `-DNV_VA_HISTORY=1` | C compiler flags for `kernel-open` | The `nvidia:nvidia_va` tracepoint |
@@ -27,10 +28,13 @@ these commands according to the compiler and reports you need:
 ```sh
 python3 tools/rmmsg.py --cc gcc
 python3 tools/rmmsg.py --cc clang --group all
+python3 tools/rmmsg.py --cc clang --region
 ```
 
-The default group selects four PMA reports for contiguous reservations,
-searches, retries and eviction. `--group all` selects all 19 sites.
+The default group selects five PMA reports for contiguous reservations,
+searches, retries, eviction and bitmap samples. `--group all` selects
+20 sites. Add `--region` to either group if you enabled the region trace.
+It adds the `PMA range` site to the filter.
 The script preprocesses the source with the common RM flags and prints
 the value. It leaves the running system unchanged.
 
@@ -88,6 +92,41 @@ the first 32 occurrences. Read the unwind fields together:
 inputs to the attempted update. Those inputs cannot tell you the permissions
 or compression state of the installed mapping. Reuse of the same VAS and VA
 can also hide a change of mapping. See the [DMA sampling rules](PATCHES.md#dma-lifecycle).
+
+### PMA fragmentation
+
+Decode one module load at a time. The counters restart on reload.
+
+```sh
+python3 tools/pma_join.py < kernel.log > reports.jsonl
+```
+
+The decoder groups the five search records by bucket and report number.
+It checks the thread and first region when present. `missing` lists absent
+records, including optional ones. `--keep-valid` skips malformed lines or
+reports and writes warnings to stderr. Duplicate record types for a key
+stop decoding in either mode. GEM reports lack this key, so the decoder
+leaves them separate.
+
+`PMA sample` shows up to 64 frames around the first eviction blocker.
+Each character represents 64 KiB. Spaces fall outside the search.
+`.` means free, `P` pinned, `u` unpinned, `E` evicting, `S` scrubbing,
+`p` persistent, `N` NUMA reuse, `B` blacklisted and `+` multiple bits.
+Offsets are relative to the region. The sample ends before `end_exclusive`.
+The retry record includes both endpoints.
+
+`PMA range` appears as `first_pass` in the decoded report. It counts
+complete, physically aligned 2 MiB groups in the first eligible failed
+search. `ready` counts free groups and `longest` gives the longest free
+run in groups. `withEvict` ignores unpinned and persistent bits.
+`ifScrubDone` ignores only scrubbing. Each projection has its own longest
+run. Neither predicts completion or covers other regions.
+
+The optional walk runs under the PMA lock for ranges up to 8 GiB. It
+stops after the first localized allocation. All GPUs share four slots
+per bucket. Each block of eight failure numbers allows one reservation.
+A successful retry still consumes the slot. Concurrent failures can move
+the final report into another block or past the limit of 32.
 
 ## GEM allocation reports
 

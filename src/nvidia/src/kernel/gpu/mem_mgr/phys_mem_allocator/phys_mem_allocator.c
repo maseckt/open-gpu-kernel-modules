@@ -246,6 +246,9 @@ pmaInitialize(PMA **ppPma, NvU32 initFlags)
         pPma->bNumaAutoOnline = !!(initFlags & PMA_INIT_NUMA_AUTO_ONLINE);
     }
     pPma->pMapInfo = pMapInfo;
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE && defined(NV_PMA_REGION_TRACE) && NV_PMA_REGION_TRACE
+    pPma->bUsedLocalization = NV_FALSE;
+#endif
 
     pPma->pmaStats.numFreeFrames = 0;
     pPma->pmaStats.num2mbPages = 0;
@@ -596,6 +599,14 @@ pmaRegisterRegion
 }
 
 #if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
+#if defined(NV_PMA_REGION_TRACE) && NV_PMA_REGION_TRACE
+typedef struct PMA_REGION_TRACE
+{
+    NvU32 groups, reads;
+    NvU32 count[3], longest[3];
+} PMA_REGION_TRACE;
+#endif
+
 typedef struct PMA_TRACE_SEARCH
 {
     NvU64 freeFrames, protectedFrames;
@@ -606,20 +617,169 @@ typedef struct PMA_TRACE_SEARCH
     PMA_SCAN_TRACE detail;
     NvU32 retryOff, predictionExit, selectorEnd, badRange;
     NvU32 cbSeen, otherScan, unexpected, firstRegion;
+    NvU64 sample[PMA_BITS_PER_PAGE], sampleMask;
+    NvU32 samplePhase;
+#if defined(NV_PMA_REGION_TRACE) && NV_PMA_REGION_TRACE
+    PMA_REGION_TRACE range;
+    NvBool usedLocalization;
+#endif
     NV_STATUS firstScrub;
     NV_STATUS prediction, scan, eviction, scrub;
 } PMA_TRACE_SEARCH;
+
+static PORT_ATOMIC NvU32 pmaTraceReports[2];
+
+static NvU32
+_pmaTraceRead(PORT_ATOMIC NvU32 *counter)
+{
+#ifdef portAtomicGet
+    return portAtomicGet(counter);
+#else
+    return __atomic_load_n(counter, __ATOMIC_RELAXED);
+#endif
+}
+
+// Stop updating the shared counter once the bucket is full.
+static NvU32
+_pmaTraceNext(NvU32 pool)
+{
+    NvU32 old;
+
+    do
+    {
+        old = _pmaTraceRead(&pmaTraceReports[pool]);
+        if (old >= 32U)
+            return 33U;
+    } while (!portAtomicCompareAndSwapU32(&pmaTraceReports[pool], old + 1U, old));
+    return old + 1U;
+}
+
+#if defined(NV_PMA_REGION_TRACE) && NV_PMA_REGION_TRACE
+static PORT_ATOMIC NvU32 pmaRegionSlots[2][4];
+
+static void
+_pmaTraceGroup(PMA_REGION_TRACE *out, NvU32 *run, NvU32 k, NvU32 blocked)
+{
+    run[k] = blocked ? 0 : run[k] + 1;
+    out->count[k] += !blocked;
+    out->longest[k] = NV_MAX(out->longest[k], run[k]);
+}
+
+// Count complete physical 2 MiB groups in the first failed search range.
+// The two projections ignore eviction or scrub blockers independently.
+static void
+_pmaTraceRange(const PMA_REGMAP *map, NvU64 phase, NvU64 lo, NvU64 hi, PMA_REGION_TRACE *out)
+{
+    NvU64 first = lo + ((0ULL - phase - lo) & 31);
+    NvU64 last, index, carry[3] = {0};
+    NvU64 low = 0xffffffffULL >> phase;
+    NvU64 middle = 0xffffffff00000000ULL >> phase;
+    NvU64 high = ~(low | middle);
+    NvU64 pin;
+    NvU32 run[3] = {0};
+
+    if (first > hi || hi - first < 31)
+        return;
+    out->groups = (NvU32)((hi - first + 1) >> 5);
+    last = first + 32ULL * out->groups - 1;
+    pin = map->map[MAP_IDX_ALLOC_PIN][first >> 6];
+    out->reads++;
+
+    // Shift each bitmap word into physical alignment. Only the low group
+    // can start in the previous word. Count groups where they end.
+    for (index = first >> 6; index <= (last >> 6); index++)
+    {
+        NvU64 common = pin;
+        NvU64 blocked[3], tail;
+        NvU64 lowEnd = (index << 6) + 31 - phase;
+        NvU32 k;
+
+        pin = 0;
+        if (index < (last >> 6))
+        {
+            pin = map->map[MAP_IDX_ALLOC_PIN][index + 1];
+            out->reads++;
+        }
+        // A split group may already be blocked by PIN in the next word.
+        tail = (pin & low) || index == (last >> 6) ? 0 : high;
+        if (!(common & low) || !(common & middle) || (tail && !(common & tail)))
+        {
+            common |= map->map[MAP_IDX_EVICTING][index];
+            out->reads++;
+        }
+        if ((common & low) && (common & middle) && (!tail || (common & tail)))
+        {
+            run[0] = run[1] = run[2] = 0;
+            carry[0] = carry[1] = carry[2] = (phase != 0);
+            continue;
+        }
+        common |= map->map[MAP_IDX_BLACKLIST][index] | map->map[MAP_IDX_NUMA_REUSE][index];
+        blocked[1] = common | map->map[MAP_IDX_SCRUBBING][index];
+        blocked[2] = common | map->map[MAP_IDX_ALLOC_UNPIN][index] |
+                     map->map[MAP_IDX_PERSISTENT][index];
+        blocked[0] = blocked[1] | blocked[2];
+        out->reads += 5;
+        for (k = 0; k < 3; k++)
+        {
+            NvU64 pair = (blocked[k] << phase) | carry[k];
+            carry[k] = (blocked[k] >> 1) >> (63 - phase);
+            if (lowEnd >= first)
+                _pmaTraceGroup(out, run, k, (NvU32)pair);
+            if (lowEnd + 32 >= first && lowEnd + 32 <= last)
+                _pmaTraceGroup(out, run, k, (NvU32)(pair >> 32));
+        }
+    }
+}
+#endif
+
+static NvU32
+_pmaTracePool(NvU32 flags, NvU64 count, NvU64 page)
+{
+    return flags == 0xc2U && count == 64 && page == 65536;
+}
+
+// Called under pPmaLock. Keep only the part of one bitmap word inside the search.
+static void
+_pmaTraceSample(PMA_TRACE_SEARCH *t, const PMA_REGMAP *map, NvU64 base, NvU32 pool)
+{
+    NvU64 frame = t->detail.firstBlockPlusOne - 1;
+    NvU64 lo = t->detail.firstStart;
+    NvU64 hi = t->detail.firstEnd;
+    NvU64 start = frame & ~63ULL;
+    NvU32 i, reports;
+
+    if (!t->detail.firstBlockPlusOne || frame < lo || frame > hi || hi >= map->totalFrames)
+        return;
+    reports = _pmaTraceRead(&pmaTraceReports[pool]);
+    if (reports >= 32U)
+        return;
+
+    t->sampleMask = (NV_U64_MAX << (NV_MAX(start, lo) - start)) &
+                    (NV_U64_MAX >> (63 - (NV_MIN(start + 63, hi) - start)));
+    t->samplePhase = (NvU32)((base >> PMA_PAGE_SHIFT) & 31);
+    for (i = 0; i < PMA_BITS_PER_PAGE; i++)
+        t->sample[i] = map->map[i][frame >> 6] & t->sampleMask;
+#if defined(NV_PMA_REGION_TRACE) && NV_PMA_REGION_TRACE
+    // Use the report count at sampling time. Other GPUs may finish first.
+    // Charge before walking: later allocation success must not bypass the cap.
+    if (!t->usedLocalization && hi - lo < 131072ULL &&
+        hi - lo >= 31 + ((0ULL - t->samplePhase - lo) & 31) &&
+        !_pmaTraceRead(&pmaRegionSlots[pool][reports >> 3]) &&
+        portAtomicCompareAndSwapU32(&pmaRegionSlots[pool][reports >> 3], 1U, 0U) &&
+        _pmaTraceRead(&pmaTraceReports[pool]) < 32U)
+        _pmaTraceRange(map, t->samplePhase, lo, hi, &t->range);
+#endif
+}
 
 static void
 _pmaTraceFailure(const PMA_TRACE_SEARCH *t, NV_STATUS status, NvU32 flags,
                  NvU64 count, NvU64 page, NvU64 alignment, NvU32 exitPath)
 {
-    static PORT_ATOMIC NvU32 reports[2];
-    NvU32 pool = (flags == 0xc2U && count == 64 && page == 65536);
+    NvU32 pool = _pmaTracePool(flags, count, page);
     if (status != NV_OK && (flags & PMA_ALLOCATE_CONTIGUOUS))
     {
         OS_THREAD_HANDLE tid = 0;
-        NvU32 report = portAtomicIncrementU32(&reports[pool]);
+        NvU32 report = _pmaTraceNext(pool);
         if (report > 32U)
             return;
         (void)osGetCurrentThread(&tid);
@@ -639,6 +799,20 @@ _pmaTraceFailure(const PMA_TRACE_SEARCH *t, NV_STATUS status, NvU32 flags,
                   t->cbSeen, t->otherScan, t->unexpected, t->detail.denied,
                   t->detail.noLocal, t->detail.searches, t->detail.misses,
                   t->detail.span, t->detail.alignMiss, t->detail.localSkip);
+        if (t->sampleMask)
+            NV_PRINTF(LEVEL_WARNING, "PMA sample: tid=%llu bucket=%u report=%u reg=%u frame=%llu phase=%u mask=%llx unpin=%llx pin=%llx evicting=%llx scrub=%llx persistent=%llx reuse=%llx blacklist=%llx\n",
+                      tid, pool, report, t->firstRegion, t->detail.firstBlockPlusOne - 1,
+                      t->samplePhase, t->sampleMask, t->sample[MAP_IDX_ALLOC_UNPIN],
+                      t->sample[MAP_IDX_ALLOC_PIN], t->sample[MAP_IDX_EVICTING],
+                      t->sample[MAP_IDX_SCRUBBING], t->sample[MAP_IDX_PERSISTENT],
+                      t->sample[MAP_IDX_NUMA_REUSE], t->sample[MAP_IDX_BLACKLIST]);
+#if defined(NV_PMA_REGION_TRACE) && NV_PMA_REGION_TRACE
+        if (t->range.groups)
+            NV_PRINTF(LEVEL_WARNING, "PMA range: tid=%llu bucket=%u report=%u reg=%u groups2m=%u ready=%u longest=%u withEvict=%u longestEvict=%u ifScrubDone=%u longestScrub=%u reads=%u\n",
+                      tid, pool, report, t->firstRegion, t->range.groups,
+                      t->range.count[0], t->range.longest[0], t->range.count[1],
+                      t->range.longest[1], t->range.count[2], t->range.longest[2], t->range.reads);
+#endif
     }
 }
 #endif
@@ -963,6 +1137,14 @@ pmaAllocatePages_retry:
             status = pmaRegmapScanContiguousTrace(pMap, addrBase, rangeStart, rangeEnd,
                 numPagesLeftToAllocate, curPages, pageSize, alignment, localizedFlag, localizedUgpuNum,
                 &numPagesAllocatedThisTime, !tryEvict, reverseFlag, &trace.detail);
+            if (status == NV_ERR_NO_MEMORY && tryEvict && !localizedFlag &&
+                trace.detail.searches == 1 && trace.detail.misses == 1 && !trace.detail.localSkip)
+            {
+#if defined(NV_PMA_REGION_TRACE) && NV_PMA_REGION_TRACE
+                trace.usedLocalization = pPma->bUsedLocalization;
+#endif
+                _pmaTraceSample(&trace, pMap, addrBase, _pmaTracePool(flags, allocationCount, pageSize));
+            }
         }
         else
 #endif
@@ -1247,6 +1429,10 @@ pmaAllocatePages_retry:
         }
 
         // Commit
+#if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE && defined(NV_PMA_REGION_TRACE) && NV_PMA_REGION_TRACE
+        if (localizedFlag)
+            pPma->bUsedLocalization = NV_TRUE;
+#endif
         allocationOptions->numPagesAllocated = (NvLength)numPagesAllocatedSoFar;
 
         if (contigFlag)
