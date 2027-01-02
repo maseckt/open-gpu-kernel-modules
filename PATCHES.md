@@ -20,6 +20,11 @@ flag keep the existing workqueue setup.
   checks device state before each scrub wait read and keeps the trace
   counters. On loss or reset, the locked scrub check uses the last observed
   completion within the submitted range. Hardware teardown remains unverified.
+- PM-yanmao's [#1690](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1690)
+  defers `nv_dev` cleanup until DRM device release. This fork frees
+  `display_events` at the same time and counts GEM `freeMemory` calls
+  only when they run. Kernels without `drm_dev_enter` lack its unplug
+  synchronization. Delayed close during hot unplug still needs hardware tests.
 
 ### DisplayPort and FlipLock
 
