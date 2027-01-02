@@ -15,7 +15,13 @@ code=r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-typedef unsigned NvU32, NV_STATUS, OBJGPU, RMTIMEOUT;
+typedef unsigned NvU32, NV_STATUS, RMTIMEOUT;
+typedef struct gpu {int (*getProperty)(struct gpu*,int);} OBJGPU;
+static int healthy(OBJGPU*g,int id){return 0;}
+static OBJGPU gpu={healthy};
+#define API_GPU_ATTACHED_SANITY_CHECK(g) ((g)!=NULL)
+#define PDB_PROP_GPU_IS_LOST 1
+#define NV_ERR_GPU_IS_LOST 99
 typedef unsigned long long NvU64, NvLength;
 typedef struct {NvU64 base,size;} SCRUB_NODE,*PSCRUB_NODE;
 #define MAX_SCRUB_ITEMS 4096
@@ -54,7 +60,7 @@ int main(void){
     for(unsigned full=0;full<2;full++)
     for(mode=0;mode<7;mode++){
         unsigned start=wrap?4095:0,n=mode?(full?4096:3):0;
-        OBJMEMSCRUB s={.lastSeenIdByClient=start,.scrubListSize=n};
+        OBJMEMSCRUB s={.pGpu=&gpu,.lastSeenIdByClient=start,.scrubListSize=n};
         for(unsigned i=0;i<n;i++)s.pScrubList[(start+i)%4096]=(SCRUB_NODE){i+1,65536};
         PSCRUB_NODE list=NULL; NvU64 count=99;
         loops=0;
@@ -119,7 +125,7 @@ int main(void){
     for(unsigned kind=0;kind<3;kind++){
         unsigned old=4096-slots;
         NvU64 first=start?0xffffffffULL:0;
-        OBJMEMSCRUB s={.lastSeenIdByClient=first,.scrubListSize=old,.lastSubmittedWorkId=first+old};
+        OBJMEMSCRUB s={.pGpu=&gpu,.lastSeenIdByClient=first,.scrubListSize=old,.lastSubmittedWorkId=first+old};
         for(unsigned i=0;i<old;i++)
             s.pScrubList[(first+i)%4096]=(SCRUB_NODE){(i+1)*65536ULL,65536,first+i+1};
         NvU64 pages[]={0x20000000,0x20020000},n=0;
@@ -231,7 +237,7 @@ int main(void){
         wrong+=cleared!=deliver;
     }
     for(unsigned slots=0;slots<=3;slots++)for(unsigned fault=0;fault<=6;fault++){
-        OBJMEMSCRUB s={.scrubListSize=4096-slots,.lastSubmittedWorkId=4096-slots};
+        OBJMEMSCRUB s={.pGpu=&gpu,.scrubListSize=4096-slots,.lastSubmittedWorkId=4096-slots};
         for(unsigned j=0;j<4096-slots;j++)
             s.pScrubList[j]=(SCRUB_NODE){(j+1)*65536ULL,65536,j+1};
         NvU64 pages[]={0x20000000,0x20020000,0x20040000},n=0;
@@ -270,7 +276,7 @@ int main(void){
     for(unsigned initial=0;initial<3;initial++)
     for(unsigned fault=0;fault<5;fault++){
         unsigned old=initial==2?4096:initial;
-        OBJMEMSCRUB s={.scrubListSize=old,.lastSubmittedWorkId=old};
+        OBJMEMSCRUB s={.pGpu=&gpu,.scrubListSize=old,.lastSubmittedWorkId=old};
         for(unsigned j=0;j<old;j++)
             s.pScrubList[j]=(SCRUB_NODE){(j+1)*65536ULL,65536,j+1};
         PSCRUB_NODE out=NULL;NvU64 n=99;

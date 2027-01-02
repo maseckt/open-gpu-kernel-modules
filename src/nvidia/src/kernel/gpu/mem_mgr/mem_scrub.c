@@ -271,12 +271,17 @@ scrubberDestruct
     pmaUnregMemScrub(pPma);
     portSyncMutexAcquire(pScrubber->pScrubberMutex);
 
-    if (!API_GPU_IN_RESET_SANITY_CHECK(pGpu))
+    if (!API_GPU_IN_RESET_SANITY_CHECK(pGpu) &&
+        API_GPU_ATTACHED_SANITY_CHECK(pGpu) &&
+        !pGpu->getProperty(pGpu, PDB_PROP_GPU_IS_LOST))
     {
         RMTIMEOUT     timeout;
         gpuSetTimeout(pGpu, GPU_TIMEOUT_DEFAULT, &timeout, 0);
 
-        while (_isScrubWorkPending(pScrubber))
+        while (!API_GPU_IN_RESET_SANITY_CHECK(pGpu) &&
+               API_GPU_ATTACHED_SANITY_CHECK(pGpu) &&
+               !pGpu->getProperty(pGpu, PDB_PROP_GPU_IS_LOST) &&
+               _isScrubWorkPending(pScrubber))
         {
            // just wait till it finishes
            // Since the default RM Timeout is violated by this, added this for FMODEL
@@ -335,7 +340,22 @@ _scrubCheckLocked
 
     *ppList = NULL;
     *pSize = 0;
-    currentCompletedId = _scrubCheckProgress(pScrubber);
+    // Teardown can reach this point after polling stops. Only report
+    // work whose completion was already observed before loss or reset.
+    if (!API_GPU_ATTACHED_SANITY_CHECK(pScrubber->pGpu) ||
+        API_GPU_IN_RESET_SANITY_CHECK(pScrubber->pGpu) ||
+        pScrubber->pGpu->getProperty(pScrubber->pGpu, PDB_PROP_GPU_IS_LOST))
+    {
+        currentCompletedId = pScrubber->lastSWSemaphoreDone;
+        if (currentCompletedId < pScrubber->lastSeenIdByClient ||
+            currentCompletedId > pScrubber->lastSubmittedWorkId ||
+            currentCompletedId - pScrubber->lastSeenIdByClient > pScrubber->scrubListSize)
+            return NV_ERR_INVALID_STATE;
+    }
+    else
+    {
+        currentCompletedId = _scrubCheckProgress(pScrubber);
+    }
 
     itemsToSave = (NvLength)(currentCompletedId - pScrubber->lastSeenIdByClient);
 
@@ -895,8 +915,13 @@ _scrubWaitAndSave
 
     gpuSetTimeout(pGpu, GPU_TIMEOUT_DEFAULT, &timeout, 0);
 
-    while (_scrubCheckProgress(pScrubber) < (pScrubber->lastSeenIdByClient + itemsToSave))
+    for (;;)
     {
+        if (!API_GPU_ATTACHED_SANITY_CHECK(pGpu) ||
+            pGpu->getProperty(pGpu, PDB_PROP_GPU_IS_LOST))
+            return NV_ERR_GPU_IS_LOST;
+        if (_scrubCheckProgress(pScrubber) >= pScrubber->lastSeenIdByClient + itemsToSave)
+            break;
 #if defined(NV_RM_PRESSURE_TRACE) && NV_RM_PRESSURE_TRACE
         if (pTrace != NULL)
             pTrace->loops++;
@@ -908,6 +933,9 @@ _scrubWaitAndSave
         {
             if (status == NV_ERR_TIMEOUT)
             {
+                if (!API_GPU_ATTACHED_SANITY_CHECK(pGpu) ||
+                    pGpu->getProperty(pGpu, PDB_PROP_GPU_IS_LOST))
+                    return NV_ERR_GPU_IS_LOST;
                 if (_scrubCheckProgress(pScrubber) < (pScrubber->lastSeenIdByClient + itemsToSave))
                 {
                     NV_PRINTF(LEVEL_ERROR, "Timed out when waiting for scrub jobs to finish.\n");
@@ -967,8 +995,13 @@ _waitForPayload
     gpuSetTimeout(pGpu, GPU_TIMEOUT_DEFAULT, &timeout, 0);
 
     // Loop will break out, when the semaphore is equal to payload, or times out
-    while (_scrubCheckProgress(pScrubber) < idToWait)
+    for (;;)
     {
+        if (!API_GPU_ATTACHED_SANITY_CHECK(pGpu) ||
+            pGpu->getProperty(pGpu, PDB_PROP_GPU_IS_LOST))
+            return NV_ERR_GPU_IS_LOST;
+        if (_scrubCheckProgress(pScrubber) >= idToWait)
+            break;
         if (bGpuLockTaken)
         {
             _serviceInterrupts(pScrubber);
@@ -979,6 +1012,9 @@ _waitForPayload
         {
             if (status == NV_ERR_TIMEOUT)
             {
+                if (!API_GPU_ATTACHED_SANITY_CHECK(pGpu) ||
+                    pGpu->getProperty(pGpu, PDB_PROP_GPU_IS_LOST))
+                    return NV_ERR_GPU_IS_LOST;
                 if (_scrubCheckProgress(pScrubber) < idToWait)
                 {
                     NV_PRINTF(LEVEL_ERROR, "Timed out when waiting for scrub job %llu to finish.\n", idToWait);

@@ -2,7 +2,13 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-typedef int NvU32,NvU64,NV_STATUS,OBJGPU,MemoryManager;
+typedef int NvU32,NvU64,NV_STATUS,NvBool,MemoryManager,CeUtilsCallback;
+typedef struct gpu { int (*getProperty)(struct gpu *,int); } OBJGPU;
+static int attached(OBJGPU *gpu,int prop) { return 0; }
+static OBJGPU gpu={attached};
+#define API_GPU_ATTACHED_SANITY_CHECK(g) ((g)!=NULL)
+#define NV_ERR_GPU_IS_LOST 99
+#define PDB_PROP_GPU_IS_LOST 1
 enum { NV_OK, NV_ERR_GENERIC, NV_TRUE=1, NV_FALSE=0 };
 typedef struct {
     int hClient,eventId,bCompletionEventRegistered,callback,bUseBar1,bClientUserd;
@@ -11,6 +17,7 @@ typedef struct {
 typedef struct {
     OBJCHANNEL *pChannel;
     OBJGPU *pGpu;
+    CeUtilsCallback *completionCallbacks;
     int lastSubmittedPayload,lastCompletedPayload,bCompletionCallbackEnabled;
 } CeUtils;
 typedef struct api {
@@ -30,7 +37,7 @@ static int alloc(RM_API *api,int c,int s,int h,int type,void *arg,unsigned n)
 static int control(RM_API *api,int c,int s,int cmd,void *arg,unsigned n) { return fault==2; }
 static int release(RM_API *api,int c,int h)
 {
-    assert(c==7 && processed);
+    assert(c==7 && processed==(fault!=5));
     if (h==42) {
         bad += !live || transfers || !channel.pFinishPayloadSemaMemDesc;
         events++;
@@ -54,12 +61,14 @@ static RM_API api={release,alloc,control};
 #define rmapiGetInterface(x) (&api)
 #define TRANSFER_FLAGS_USE_BAR1 1
 #define TRANSFER_FLAGS_NONE 0
-#define channelWaitForFinishPayload(...)
+#define channelWaitForFinishPayload(...) (fault==5?NV_ERR_GPU_IS_LOST:NV_OK)
 #define _ceutilsProcessCompletionCallbacks(c) (++processed)
 #define portSyncSpinlockAcquire(...)
 #define portSyncSpinlockRelease(...)
 #define portSyncSpinlockDestroy(...)
-#define listCount(...) 0
+#define listCount(p) (*(p)!=NULL)
+#define listHead(p) (*(p))
+#define listRemove(p,v) do {assert(*(p)==(v));*(p)=NULL;} while(0)
 #define listDestroy(...)
 #define portMemFree(...)
 #define NV_ASSERT assert
@@ -76,11 +85,13 @@ static int registration(OBJCHANNEL *pChannel)
 /* DRIVER */
 int main(void)
 {
-    for (fault=0;fault<5;fault++) {
+    for (fault=0;fault<6;fault++) {
         channel=(OBJCHANNEL){.hClient=7,.eventId=42,.bClientUserd=1,
             .pControlGPFifo=&api,.pbCpuVA=&api,.pTokenFromNotifier=&api,
             .pFinishPayloadSemaMemDesc=&api};
-        CeUtils ce={.pChannel=&channel,.bCompletionCallbackEnabled=fault!=4};
+        CeUtilsCallback pending=1;
+        CeUtils ce={.pChannel=&channel,.pGpu=&gpu,.bCompletionCallbackEnabled=fault!=4,
+                    .completionCallbacks=fault==5?&pending:NULL};
         processed=events=clients=transfers=live=0;
         if (fault!=3 && registration(&channel)) {
             /* Failed constructors unwind via the HAL's client free. */
@@ -91,7 +102,8 @@ int main(void)
             continue;
         }
         ceutilsDestruct_IMPL(&ce);
-        bad += events!=(fault==0) || clients!=1 || channel.pFinishPayloadSemaMemDesc!=NULL;
+        bad += events!=(fault==0 || fault==5) || clients!=1 ||
+               channel.pFinishPayloadSemaMemDesc!=NULL || ce.completionCallbacks!=NULL;
     }
     printf("CE teardown failures=%d\n",bad);
     return bad!=0;

@@ -13,6 +13,14 @@ The build checks whether the target kernel provides `WQ_PERCPU`. When it
 does, the driver sets that flag on `nv_account_mm`. Kernels without the
 flag keep the existing workqueue setup.
 
+### GPU loss and device release
+
+- PM-yanmao's [#1688](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1688)
+  limits interrupt and semaphore polling after GPU loss. This adaptation
+  checks device state before each scrub wait read and keeps the trace
+  counters. On loss or reset, the locked scrub check uses the last observed
+  completion within the submitted range. Hardware teardown remains unverified.
+
 ### DisplayPort and FlipLock
 
 - Kevin Lewis, [#1759](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1759),
