@@ -1,47 +1,63 @@
-# NVIDIA Open GPU Kernel Modules · 620.85.02-12 experimental
+# NVIDIA Open GPU Kernel Modules 620.85.02 development branches
 
 [![RM checks on experimental](https://github.com/maseckt/open-gpu-kernel-modules/actions/workflows/rm.yml/badge.svg?branch=experimental)](https://github.com/maseckt/open-gpu-kernel-modules/actions/workflows/rm.yml)
+[![RM checks on diagnostics-620](https://github.com/maseckt/open-gpu-kernel-modules/actions/workflows/rm.yml/badge.svg?branch=diagnostics-620)](https://github.com/maseckt/open-gpu-kernel-modules/actions/workflows/rm.yml)
 
-**Experimental community fork** of [NVIDIA's 620.85.02 release](https://github.com/NVIDIA/open-gpu-kernel-modules/tree/620.85.02).
-This branch integrates changes from upstream pull requests and includes
-[DMA split](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1733) and
-[unmap flag](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1735)
-changes submitted upstream. It adds
-error handling for GPU memory unmaps, channel cleanup and firmware replies.
+This community fork builds on [NVIDIA 620.85.02](https://github.com/NVIDIA/open-gpu-kernel-modules/tree/620.85.02).
+Use the **620.85.02 user-space driver and GSP firmware**. The kernel module
+reports `620.85.02`. Record the Git commit to identify the exact build.
 
-[Patch guide](PATCHES.md) · [Run the tests](TESTING.md) · [Changelog](CHANGELOG.md)
+[Changelog](CHANGELOG.md) · [Patch guide](PATCHES.md) · [Host tests](TESTING.md) · [Diagnostics](DIAGNOSTICS.md)
 
-Revision 12 extends [optional memory diagnostics](PATCHES.md#memory-diagnostics)
-across RM, NVKMS and DRM. Tracing is disabled by default.
-Revision 11 changes [system memory cleanup and display fence preparation](PATCHES.md#revision-11).
-It requires `drm_atomic_helper_unprepare_planes` in the target kernel.
-Trace output can contain addresses, handles and process identifiers.
+## What these branches include
+
+`experimental` and `diagnostics-620` share the display changes in
+[#1759](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1759) and
+[#1714](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1714).
+The driver removes lost DisplayPort devices from inactive groups and clears
+armed FlipLock state when it removes a lock group.
+
+The driver also checks DMA ranges,
+cleans up partial memory pool allocations and handles rejected display commits.
+On kernels that provide `WQ_PERCPU`, `nv_account_mm` uses that flag.
+
+The source already includes the [DMA split](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1733)
+and [unmap flag](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1735)
+changes. Applying those patches again would duplicate them.
+
+## Before you build
+
+- Check that the target kernel exports `drm_atomic_helper_unprepare_planes`.
+  Rebuild RM, NVKMS and the kernel modules together. Internal interfaces changed.
+- Keep a working driver available for recovery. Host tests cover simulated
+  failures. Hardware validation of this code is pending.
+- Pressure tracing and VA history default to off. Some allocator and scrub
+  changes apply even with tracing off. Keep captures private because they
+  can contain process IDs, handles and GPU addresses.
+
+## Known limitations
+
+These branches leave [NVIDIA issue 1747](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1747)
+open. During GVAS teardown, the cleanup loop can retry the same mapping
+when unmap fails. A separate failure during TLB invalidation can leave
+software records out of sync with GPU page tables.
+
+External PRIME fence references can delay module removal. A full GSP queue
+can drop reports. PCIe recovery and teardown still need hardware tests.
+The host tests cannot establish a performance gain or recovery from a GPU fault.
+
+## Branches and support
 
 | Reference | Contents |
 | --- | --- |
-| `main` | Unmodified NVIDIA source baseline |
+| `main` | NVIDIA's original source |
 | `patched-620.85.02` | Integrated changes and regression tests |
-| `experimental` | Development branch for follow-up work |
-| `620.85.02-8` | Signed tag for the integration on `patched-620.85.02` |
-| `620.85.02-7` | Signed tag for the first published integration |
+| `experimental`, `diagnostics-620` | Follow-up development and diagnostic work |
+| `620.85.02-7`, `620.85.02-8` | Signed tags for the first two published integrations |
 
-**Before deploying:** the rollback logic covers specific failures before
-the MMU walk. A later TLB invalidation failure can leave software records
-out of sync with GPU page tables. The host tests simulate this outcome.
-Keep a working driver available for recovery. No performance gain or fix
-for a specific GPU fault has been established.
-
-**Experimental changes:** external PRIME fence references can delay module
-unload. The GSP queue drops reports at capacity. PCIe recovery and teardown
-still need hardware validation. See [the changes since -7](CHANGELOG.md).
-
-The `-12` suffix identifies this fork's revision. Use the **620.85.02**
-user-space driver and GSP firmware. The changes are already in the source;
-applying the linked PRs again would duplicate them.
-
-Report fork-specific regressions in this repository. For potential security
-issues, follow [NVIDIA's private reporting instructions](SECURITY.md).
-The original NVIDIA README follows, including upstream support channels.
+[Report fork regressions](TESTING.md#reporting-a-regression) in this repository.
+For security concerns, follow [NVIDIA's private reporting instructions](SECURITY.md).
+The original NVIDIA README and upstream support channels follow.
 
 ---
 

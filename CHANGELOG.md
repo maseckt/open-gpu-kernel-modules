@@ -1,56 +1,74 @@
 # Changelog
 
-## 620.85.02-12 (experimental)
+Revision numbers identify changes in this fork. All entries use NVIDIA's
+620.85.02 kernel module version, user-space driver and GSP firmware.
 
-- Extend opt-in diagnostics for DMA mapping conflicts, ResServ unmap
-  failures, PMA searches and display memory allocation failures.
-- Keep allocation, eviction, unmap and display fallback policies unchanged.
-- Direct framebuffer mappings lack origin metadata in this revision.
-  See [diagnostic limitations](PATCHES.md#memory-diagnostics).
+## Development since revision 12
+
+- [#1759](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1759) removes
+  references to lost DisplayPort devices even when an attach stopped early.
+- [#1714](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1714) clears
+  FlipLock state on affected heads when the driver removes a lock group.
+- DMA rollback uses the mapped address. RM checks partial unmap bounds
+  and PMA checks the range it can search for eviction candidates.
+- The allocator unwinds incomplete pool setup. Scrub callers keep completed
+  entries when a later submission fails. These changes apply with tracing off.
+- DRM holds the PRIME owner's module reference through GEM cleanup and
+  reclaims queued flips when NVKMS rejects a commit after the state swap.
+- The kernel feature check selects `WQ_PERCPU` for `nv_account_mm` when
+  available. Older kernels keep the previous queue flags.
+
+[Host tests](TESTING.md) cover both display changes.
+Hardware validation is pending. These changes do not address the GVAS
+cleanup loop in [NVIDIA issue 1747](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1747)
+or [late TLB failures](PATCHES.md#review-boundaries).
+
+## 620.85.02-12
+
+This experimental revision added optional reports for DMA conflicts,
+ResServ lookup failures, PMA searches and display allocation failures.
+It kept the existing allocation, eviction, unmap and display fallback rules.
+Direct framebuffer mappings in this revision lack [origin metadata](PATCHES.md#memory-diagnostics).
 
 ## 620.85.02-11
 
-- Release acquired system page groups directly if allocation fails before
-  accounting and page attribute changes.
-- Integrate display semaphore handling from #1663. Prepare input fences for
-  all affected CRTCs before swapping state or queuing flip events.
-- Errors after the state swap can still leave flip events pending.
+- If system memory allocation fails before accounting or cache attribute
+  changes, the allocator returns the page groups it has acquired.
+- The display path incorporates #1663 and prepares input fences for all
+  affected CRTCs before it swaps state or queues flip events. In this
+  revision, errors after the swap can still leave events pending.
 
 ## 620.85.02-10
 
-- Add opt-in warnings for failed contiguous reservations, channel group
-  reservations, mapping conflicts, unmap lookup misses and invalidation errors.
-  Allocation and mapping policies are unchanged.
+Optional warnings cover failed contiguous and channel group reservations,
+mapping conflicts, unmap lookup misses and invalidation errors. The warnings
+leave allocation and mapping decisions unchanged.
 
 ## 620.85.02-9
 
-- Prepare detached DMA remainder nodes before explicit local unmaps.
-- Keep map access flags out of implicit RM unmap requests.
-- Report the number of queued Xids discarded on work submission failure.
-- Extend DMA, ResServ, PCIe recovery and fence lifetime tests.
-- Late TLB failure handling remains unchanged.
+- RM prepares detached DMA remainder nodes before explicit local unmaps.
+  Implicit unmaps no longer inherit map access flags.
+- GSP reports how many queued Xids it discards when work submission fails.
+- The host suites cover more DMA, ResServ, PCIe recovery and fence lifetime
+  cases. Late TLB failure handling remains unchanged.
 
 ## 620.85.02-8
 
-- Added [five upstream changes](PATCHES.md#experimental-changes-since-6208502-7)
-  for sync files, NVKMS cleanup, PCIe recovery, GSP reporting and DMA fences.
-- Limited GSP batch size and the scope of deferred work suppression.
-- Preserved PRIME wait semantics with a module lifetime reference.
-- Added host regression coverage for all five integrations. Hardware
-  recovery, interrupt timing and driver unload remain unverified.
+[Five upstream changes](PATCHES.md#revision-8) cover sync files, NVKMS
+cleanup, PCIe recovery, GSP reports and DMA fences. Follow-up changes limit
+GSP batch size, narrow the scope of deferred work suppression and hold a
+module reference while preserving PRIME wait behavior. Host tests cover all
+five changes. Hardware recovery, interrupt timing and unload remain unverified.
 
 ## 620.85.02-7
 
-First published integration, based on the NVIDIA 620.85.02 source release.
-The signed tag points to `a9554788`. The module version remains `620.85.02`.
+The first published integration has a signed tag at `a9554788`. It includes
+[work from 11 upstream PRs](PATCHES.md#upstream-work-and-adaptations),
+including selected checks from #1653.
 
-- Integrated work from [11 upstream PRs](PATCHES.md#upstream-work-and-adaptations),
-  including selected checks from #1653.
-- Added handling for GPU lock reacquisition failure, unlinked DMA nodes
-  and callback completion during GSP waits.
-- Staged DMA split records before unmapping and propagated early GVAS
-  failures to the DMA caller.
-- Added [five host regression scripts](TESTING.md) for GCC and Clang.
-
-**Known limitation:** rollback after a late TLB invalidation failure
-remains unresolved. See [review boundaries](PATCHES.md#review-boundaries).
+- RM handles GPU lock reacquisition errors and releases unlinked DMA nodes.
+- The DMA path prepares split records before unmap and returns early GVAS
+  failures to the caller. [Late invalidation](PATCHES.md#review-boundaries)
+  can still leave the mapping records inconsistent.
+- GSP waits distinguish callback completion from a firmware reply.
+- The first [five host scripts](TESTING.md) run with GCC and Clang.
